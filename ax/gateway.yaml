@@ -1,0 +1,30 @@
+# Gateway: egress allowlist + outbound credential injection.
+# Secrets stay in Kubernetes (labeled ax.io/credential=true) and never enter the sandbox.
+# Resources are immutable; bump metadata.name (e.g., pipeline-gw-v2) when changing rules.
+apiVersion: ax.io/v1alpha1
+kind: Gateway
+metadata:
+  name: pipeline-gw-v1
+  atespace: default
+spec:
+  egress:
+    # LLM API example (Gemini). Replace with api.anthropic.com / api.openai.com as needed.
+    - https:
+        hostnames: ["generativelanguage.googleapis.com"]
+        effects:
+          replaceHeaders:
+            - header: x-goog-api-key
+              # Format: ate-secret://k8s.io/<cluster>/<namespace>/<secret-name>/<secret-key>
+              credentialUri: "ate-secret://k8s.io/default/default/gemini-api/api-key"
+
+    # GitHub HTTPS + API access for git clone/push and `gh` CLI.
+    # Uncomment replaceHeaders below if injecting a fine-grained GitHub PAT from K8s Secret.
+    - https:
+        hostnames:
+          - "github.com"
+          - "api.github.com"
+          - "*.githubusercontent.com"
+        # effects:
+        #   replaceHeaders:
+        #     - header: Authorization
+        #       credentialUri: "ate-secret://k8s.io/default/default/github-pat/auth-header"

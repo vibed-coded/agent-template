@@ -1,0 +1,10 @@
+# Cloned project state (managed by scripts/)
+main/
+worktrees/
+wiki/
+
+# Local artifacts & secrets
+.env
+.env.*
+*.log
+.ax/
