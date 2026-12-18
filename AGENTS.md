@@ -1,6 +1,6 @@
 # Agent Guardrails
 
-These rules apply to every agent operating in this workspace, regardless of harness (`pi`, `claude`, `codex`, `agy`, etc.).
+These rules apply to every agent operating in this workspace, regardless of harness (`pi`, `claude`, `codex`, etc.).
 
 ## Workspace isolation
 
