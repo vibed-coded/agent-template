@@ -1,4 +1,4 @@
-.PHONY: help check-main hc-install status wt-list ax-status
+.PHONY: help check-main hc-install status wt-list
 
 help:
 	@echo "Targets:"
@@ -6,7 +6,6 @@ help:
 	@echo "  make check-main    Verify main/ is clean and on detached HEAD"
 	@echo "  make wt-list       List active git worktrees"
 	@echo "  make status        Show main/ status, worktrees, and live hc terminals"
-	@echo "  make ax-status     Show google/ax local cluster and tasks status"
 	@echo ""
 	@echo "Scripts:"
 	@echo "  ./scripts/project-init.sh <repo-url> [project-dir]"
@@ -25,7 +24,3 @@ wt-list:
 status: check-main wt-list
 	@echo "--- hc terminals ---"
 	@hc ls --table 2>/dev/null || echo "(hc not running)"
-
-ax-status:
-	@ax local status
-	@ax get tasks
