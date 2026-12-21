@@ -39,29 +39,88 @@ flowchart TD
 
 ## Quick start
 
+Start project work through a Herdr **`supervisor`** terminal in your initialized
+project root. Keeping `hc` templates as the entry point ensures switching
+harnesses (`pi`, `claude`, `codex`) only changes `command:` in the template,
+not your workflow commands.
+
+> **Installing templates does not activate a role.** `make hc-install` only
+> symlinks files into `~/.config/herdr-core/templates/`. Opening plain `pi` in
+> a folder starts a normal coding session with no supervisor instructions—launch
+> the role through `hc run ... supervisor`.
+
 ```bash
 # 1. Install hc role templates (edit command/model in hc/templates/*.md first)
 make hc-install
 
-# 2. Initialize a project directory with main/, worktrees/, and wiki/
+# 2. Preflight: verify templates and that Herdr's environment can start pi/node
+hc templates
+hc exec -- sh -c 'command -v node && command -v pi && pi --version'
+
+# 3. Initialize a project directory with main/, worktrees/, and wiki/
 ./scripts/project-init.sh git@github.com:<owner>/<repo>.git ../my-project
 
-# 3. Create an issue and worktree
+# 4. Launch the supervisor from a Herdr tab in the initialized project root
+cd ../my-project
+hc run --bg --outlive-parent --name supervisor --cwd "$PWD" supervisor \
+  "Plan and coordinate <project goal>. Create GitHub issues before implementing."
+
+# 5. Watch or steer the supervisor (Ctrl+\ detaches without stopping it)
+hc attach supervisor
+# or non-interactively:
+hc read supervisor --lines 80
+hc send supervisor "Approve PR #123 for merge."
+```
+
+- **Why `--outlive-parent` (not `--no-parent`):** launched from a Herdr tab,
+  `supervisor` and its child `impl-*` / `rev-*` terminals inherit the tab's
+  `where` label and tree nesting while surviving if the launcher tab closes.
+- **Detaching vs. exiting:** inside `hc attach supervisor`, press **`Ctrl+\`**
+  to detach. Exiting the agent (`Ctrl+D` / `/exit`) stops the supervisor and
+  ends its child terminals.
+
+### Preflight troubleshooting (missing `node` / `pi` on Herdr `PATH`)
+
+If `hc exec -- sh -c 'command -v node && command -v pi && pi --version'` exits
+non-zero (common with `nvm`, `fnm`, or `volta`, where Node is only added in an
+interactive `.bashrc`/`.zshrc`):
+
+1. Add your Node/harness `bin` directory to your login shell profile
+   (`~/.profile`, `~/.bash_profile`, or `~/.zprofile`), then refresh Herdr's
+   core environment from a shell with the working `PATH`:
+   ```bash
+   hc server restart --fresh
+   ```
+   (Only run this when convenient—it refreshes the environment for new
+   terminals without stopping existing ones.)
+2. Or, if you set `PATH` inline in `hc/templates/*.md`, use **`exec`** so `sh`
+   does not remain as the root process (`AGENT = sh` in `hc ls`):
+   ```yaml
+   command: PATH="$HOME/.nvm/versions/node/<version>/bin:$PATH" exec pi
+   ```
+
+### Supervisor steps / manual fallback
+
+Normally the supervisor runs these steps on your behalf from the project root.
+Use them directly only when driving a single issue manually:
+
+```bash
+# Create an issue and isolated worktree
 gh -R <owner>/<repo> issue create --title "feat: example"
 ./scripts/wt-new.sh feat 123 example
 
-# 4. Launch an implementer in that worktree
+# Launch an implementer in that worktree
 hc run --bg --name impl-123 --cwd worktrees/feat-123-example implementer \
   "Implement #123. Run tests and open a PR with 'Closes #123'."
 
-# 5. Wait for completion without polling
+# Wait for completion without polling
 hc wait --children any
 
-# 6. Review in a separate read-only agent
+# Review in a separate read-only agent
 hc run --bg --name rev-123 --cwd worktrees/feat-123-example reviewer \
   "Review the PR for #123. Read-only."
 
-# 7. After merge, clean up worktree + terminals
+# After merge, clean up worktree + terminals
 ./scripts/wt-clean.sh feat-123-example impl-123 rev-123
 ```
 
