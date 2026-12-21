@@ -119,6 +119,23 @@ Record issue links and their relationships in the tracking issue so the plan is
 visible before work starts.
 A single-issue project plan still needs these details and its rationale.
 
+#### Worked example: threads, replies, and browser UI
+
+Suppose a project needs a message board. Its tracking issue links the following
+planned issues (paths are illustrative ownership, not a prescribed layout):
+
+| Issue and reviewable outcome | Acceptance criteria | Dependencies | Likely files |
+| --- | --- | --- | --- |
+| Threads API | Persist threads; create and list them via HTTP, retrieve a thread by ID, and expose a reusable lookup for replies. Verify success and missing-thread behavior with tests; document the API. | None | `server/threads/`, `tests/threads/`, `docs/threads-api.md` |
+| Replies | Persist replies to an existing thread; create and list them via HTTP. Verify reply round trips and rejection of an unknown thread; document the API. | Threads API: uses its thread lookup to validate the parent. | `server/replies/`, `tests/replies/`, `docs/replies-api.md` |
+| Browser UI | List and create threads, then view and add replies using the APIs. Test these flows, including error feedback, and document usage. | Threads API and Replies: consumes both endpoints. | `web/`, `tests/browser/`, `docs/browser-ui.md` |
+
+Each API issue delivers a usable, tested capability rather than just a storage
+or test layer; the browser issue delivers an end-to-end interface. The tracking
+issue should link the actual issues and retain these criteria and dependencies,
+not just the example names. These boundaries can change when the project's real
+layout or requirements are known.
+
 ### Schedule issues by dependencies and file ownership
 
 Treat both the dependency graph and declared write ownership as scheduling
@@ -188,11 +205,12 @@ hc run --bg --name impl-302 --cwd worktrees/feat-302-cart-api implementer \
   "Implement #302. Own only its declared files; test and open a PR with Closes #302."
 ```
 
-Mark #301 and #302 **running** in GitHub. For example, record #301's launch
+Mark #301 and #302 **running** in GitHub. For example, record their launches
 and #303's blocker on their issues (and keep the tracking issue in sync):
 
 ```bash
 gh -R <owner>/<repo> issue comment 301 --body 'Running: worktree feat-301-catalog-api, terminal impl-301.'
+gh -R <owner>/<repo> issue comment 302 --body 'Running: worktree feat-302-cart-api, terminal impl-302.'
 gh -R <owner>/<repo> issue comment 303 --body 'Blocked: waiting for #301 and #302 to merge.'
 ```
 
@@ -202,23 +220,6 @@ merge, mark #303 **ready** and create its worktree from the updated default
 base. If #301 and #302 both needed `server/routes.md`, they would also have an
 ownership conflict; assign that file to one issue or run them sequentially
 rather than launching both.
-
-#### Worked example: threads, replies, and browser UI
-
-Suppose a project needs a message board. Its tracking issue links the following
-planned issues (paths are illustrative ownership, not a prescribed layout):
-
-| Issue and reviewable outcome | Acceptance criteria | Dependencies | Likely files |
-| --- | --- | --- | --- |
-| Threads API | Persist threads; create and list them via HTTP, retrieve a thread by ID, and expose a reusable lookup for replies. Verify success and missing-thread behavior with tests; document the API. | None | `server/threads/`, `tests/threads/`, `docs/threads-api.md` |
-| Replies | Persist replies to an existing thread; create and list them via HTTP. Verify reply round trips and rejection of an unknown thread; document the API. | Threads API: uses its thread lookup to validate the parent. | `server/replies/`, `tests/replies/`, `docs/replies-api.md` |
-| Browser UI | List and create threads, then view and add replies using the APIs. Test these flows, including error feedback, and document usage. | Threads API and Replies: consumes both endpoints. | `web/`, `tests/browser/`, `docs/browser-ui.md` |
-
-Each API issue delivers a usable, tested capability rather than just a storage
-or test layer; the browser issue delivers an end-to-end interface. The tracking
-issue should link the actual issues and retain these criteria and dependencies,
-not just the example names. These boundaries can change when the project's real
-layout or requirements are known.
 
 ### Supervisor steps / manual fallback
 
