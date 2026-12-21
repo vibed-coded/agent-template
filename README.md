@@ -126,9 +126,9 @@ planned issues (paths are illustrative ownership, not a prescribed layout):
 
 | Issue and reviewable outcome | Acceptance criteria | Dependencies | Likely files |
 | --- | --- | --- | --- |
-| Threads API | Persist threads; create and list them via HTTP, retrieve a thread by ID, and expose a reusable lookup for replies. Verify success and missing-thread behavior with tests; document the API. | None | `server/threads/`, `tests/threads/` |
-| Replies | Persist replies to an existing thread; create and list them via HTTP. Verify reply round trips and rejection of an unknown thread; document the API. | Threads API: uses its thread lookup to validate the parent. | `server/replies/`, `tests/replies/` |
-| Browser UI | List and create threads, then view and add replies using the APIs. Test these flows, including error feedback, and document usage. | Threads API and Replies: consumes both endpoints. | `web/`, `tests/browser/` |
+| Threads API | Persist threads; create and list them via HTTP, retrieve a thread by ID, and expose a reusable lookup for replies. Verify success and missing-thread behavior with tests; document the API. | None | `server/threads/`, `tests/threads/`, `docs/threads-api.md` |
+| Replies | Persist replies to an existing thread; create and list them via HTTP. Verify reply round trips and rejection of an unknown thread; document the API. | Threads API: uses its thread lookup to validate the parent. | `server/replies/`, `tests/replies/`, `docs/replies-api.md` |
+| Browser UI | List and create threads, then view and add replies using the APIs. Test these flows, including error feedback, and document usage. | Threads API and Replies: consumes both endpoints. | `web/`, `tests/browser/`, `docs/browser-ui.md` |
 
 Each API issue delivers a usable, tested capability rather than just a storage
 or test layer; the browser issue delivers an end-to-end interface. The tracking
