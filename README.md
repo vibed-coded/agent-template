@@ -100,6 +100,42 @@ interactive `.bashrc`/`.zshrc`):
    command: PATH="$HOME/.nvm/versions/node/<version>/bin:$PATH" exec pi
    ```
 
+### Plan project-scale work before implementation
+
+The supervisor coordinates work; it does not implement application code. A
+small, well-scoped change can go directly into one issue. For a project-scale
+request (for example, multiple independently reviewable user-facing outcomes),
+the supervisor first records a plan in a GitHub tracking issue, before launching
+any implementer. If the project is to remain a single issue, use the tracking
+issue as the work issue and explain why one issue is the right boundary, rather
+than silently treating the whole project as one task.
+
+For multi-issue projects, break the plan into linked issues, each describing an
+independently reviewable outcome with acceptance criteria, dependencies (or
+"none"), and likely file ownership. Prefer vertical slices that deliver usable
+behavior; include the tests and documentation needed for each outcome in that
+issue instead of creating separate implementation, test, and docs tickets.
+Record issue links and their relationships in the tracking issue so the plan is
+visible before work starts.
+A single-issue project plan still needs these details and its rationale.
+
+#### Worked example: threads, replies, and browser UI
+
+Suppose a project needs a message board. Its tracking issue links the following
+planned issues (paths are illustrative ownership, not a prescribed layout):
+
+| Issue and reviewable outcome | Acceptance criteria | Dependencies | Likely files |
+| --- | --- | --- | --- |
+| Threads API | Persist threads; create and list them via HTTP, retrieve a thread by ID, and expose a reusable lookup for replies. Verify success and missing-thread behavior with tests; document the API. | None | `server/threads/`, `tests/threads/` |
+| Replies | Persist replies to an existing thread; create and list them via HTTP. Verify reply round trips and rejection of an unknown thread; document the API. | Threads API: uses its thread lookup to validate the parent. | `server/replies/`, `tests/replies/` |
+| Browser UI | List and create threads, then view and add replies using the APIs. Test these flows, including error feedback, and document usage. | Threads API and Replies: consumes both endpoints. | `web/`, `tests/browser/` |
+
+Each API issue delivers a usable, tested capability rather than just a storage
+or test layer; the browser issue delivers an end-to-end interface. The tracking
+issue should link the actual issues and retain these criteria and dependencies,
+not just the example names. These boundaries can change when the project's real
+layout or requirements are known.
+
 ### Supervisor steps / manual fallback
 
 Normally the supervisor runs these steps on your behalf from the project root.
