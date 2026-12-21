@@ -36,19 +36,23 @@ for path in "${baseline_files[@]}"; do
 done
 
 failed=0
-while IFS=$'\t' read -r status old_path new_path; do
+# With -z, Git emits a status and raw path(s) as separate NUL-delimited fields.
+while IFS= read -r -d '' status && IFS= read -r -d '' old_path; do
+  case "$status" in
+    R*|C*) IFS= read -r -d '' new_path ;;
+  esac
   [[ -n "${protected_paths[$old_path]:-}" ]] || continue
   case "$status" in
     D*)
-      echo "ERROR: baseline document deleted: $old_path" >&2
+      printf 'ERROR: baseline document deleted: %s\n' "$old_path" >&2
       failed=1
       ;;
     R*)
-      echo "ERROR: baseline document renamed: $old_path -> $new_path" >&2
+      printf 'ERROR: baseline document renamed: %s -> %s\n' "$old_path" "$new_path" >&2
       failed=1
       ;;
   esac
-done < <(git diff --name-status --find-renames "$BASE_COMMIT")
+done < <(git diff --name-status -z --find-renames "$BASE_COMMIT" --)
 
 if [[ "$failed" -ne 0 ]]; then
   if [[ "${ALLOW_BASELINE_CHANGES:-0}" == "1" ]]; then
