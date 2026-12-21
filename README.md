@@ -119,6 +119,90 @@ Record issue links and their relationships in the tracking issue so the plan is
 visible before work starts.
 A single-issue project plan still needs these details and its rationale.
 
+### Schedule issues by dependencies and file ownership
+
+Treat both the dependency graph and declared write ownership as scheduling
+constraints. Disjoint files do not remove a dependency, and satisfied
+dependencies do not make overlapping writes safe. Ownership includes every
+file an issue may create, edit, rename, or delete, including tests, docs,
+migrations, and generated files. Assign a shared file to one issue or serialize
+the issues that need it.
+
+1. **Build the ready queue.** An open issue is **ready** when its dependencies
+   are merged (or an integration basis is explicitly agreed as below) and its
+   scope does not overlap a running issue. It is **blocked** while a dependency
+   or ownership conflict remains, and **running** from implementer launch
+   through review and merge. Check off its tracking issue entry only after its
+   PR merges. When two ready issues overlap, select one and queue the other.
+2. **Make GitHub the durable schedule.** Keep dependency, ownership, and
+   ready/running/blocked status in the tracking issue or individual issue
+   labels/comments. Use `gh issue edit` for tracking issue transitions and
+   `gh issue comment` to record the worktree, terminal, PR, or blocker. Update
+   the record at every transition; live `hc` terminals are not the only queue.
+   If a writer discovers new files, stop before editing them, update ownership,
+   and reschedule any affected work before continuing.
+3. **Launch only ready issues.** Create one dedicated worktree and branch, then
+   one implementer, per issue. Independent issues may run concurrently. Queue
+   issues with unmet dependencies or any overlapping write scope instead of
+   asking concurrent writers to avoid each other.
+4. **Make integration bases explicit.** The default base is the updated
+   `origin/main` after prerequisites merge. A dependent may start earlier only
+   when the tracking and dependent issues record agreement on the source PR,
+   exact base commit/ref, required merge order, and ownership handoff. Resolve
+   overlapping writes separately; an agreed base does not permit concurrent
+   writers. Pass the fetched ref to `wt-new.sh` as its optional `base-ref`;
+   it uses an existing branch as-is, so verify that branch's base first. Agree
+   on the dependent PR's base and update it after the prerequisite merges;
+   rerun checks and review against the resulting diff. Never silently use
+   another worktree's unmerged files.
+5. **Review, merge, then clean up.** Send every completed PR to a separate
+   read-only reviewer and address its findings. Checks and review do not replace
+   the human merge gate: require human approval before the human/lead merges,
+   following the configured policy. After merge, update GitHub, recompute the
+   ready queue, and clean up that issue's worktree and terminals. Verify the PR
+   is merged and the worktree is clean before cleanup; do not force removal or
+   clean active, queued, or unmerged work.
+
+Use `hc wait --children any` (or `all` when draining completions) to react to
+implementer and reviewer reports without polling. The launch, review, and
+cleanup commands below retain the concrete terminal names and flags.
+
+#### Worked scheduling example: catalog, cart, and checkout
+
+A tracking issue starts with this schedule; each scope is exclusive:
+
+| Issue | Dependencies | Write ownership | Initial status |
+| --- | --- | --- | --- |
+| #301 Catalog API | None | `server/catalog/`, `tests/catalog/` | **ready** |
+| #302 Cart API | None | `server/cart/`, `tests/cart/` | **ready** |
+| #303 Checkout flow | #301 and #302 | `server/checkout/`, `tests/checkout/` | **blocked: dependencies** |
+
+Launch the two independent workstreams concurrently:
+
+```bash
+./scripts/wt-new.sh feat 301 catalog-api
+./scripts/wt-new.sh feat 302 cart-api
+hc run --bg --name impl-301 --cwd worktrees/feat-301-catalog-api implementer \
+  "Implement #301. Own only its declared files; test and open a PR with Closes #301."
+hc run --bg --name impl-302 --cwd worktrees/feat-302-cart-api implementer \
+  "Implement #302. Own only its declared files; test and open a PR with Closes #302."
+```
+
+Mark #301 and #302 **running** in GitHub. For example, record #301's launch
+and #303's blocker on their issues (and keep the tracking issue in sync):
+
+```bash
+gh -R <owner>/<repo> issue comment 301 --body 'Running: worktree feat-301-catalog-api, terminal impl-301.'
+gh -R <owner>/<repo> issue comment 303 --body 'Blocked: waiting for #301 and #302 to merge.'
+```
+
+Keep #303 queued: do not create its worktree yet, even though its files are
+disjoint. Merging #301 alone does not unblock it. After both prerequisite PRs
+merge, mark #303 **ready** and create its worktree from the updated default
+base. If #301 and #302 both needed `server/routes.md`, they would also have an
+ownership conflict; assign that file to one issue or run them sequentially
+rather than launching both.
+
 #### Worked example: threads, replies, and browser UI
 
 Suppose a project needs a message board. Its tracking issue links the following
