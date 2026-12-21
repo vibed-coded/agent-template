@@ -16,6 +16,7 @@ Reusable scaffold for a worktree-isolated agent pipeline using:
 ├── wiki/                       # separate clone of <repo>.wiki.git
 ├── scripts/                    # init, worktree lifecycle, main/ clean check
 ├── hc/templates/               # role templates -> ~/.config/herdr-core/templates/
+├── docs/BASELINE.md            # protected acceptance documents manifest
 ├── AGENTS.md                   # shared guardrails for all agents
 └── Makefile                    # shortcuts
 ```
@@ -94,6 +95,7 @@ installer uses an isolated config directory, not `~/.config`):
   git diff --check origin/main
   for script in scripts/*.sh hc/install-templates.sh; do bash -n "$script"; done
   make help
+  ./scripts/check-baseline.sh
   python3 - <<'PY'
 from pathlib import Path
 

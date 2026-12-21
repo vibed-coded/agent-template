@@ -1,8 +1,9 @@
-.PHONY: help check-main hc-install status wt-list
+.PHONY: help check-baseline check-main hc-install status wt-list
 
 help:
 	@echo "Targets:"
 	@echo "  make hc-install    Symlink hc/templates/*.md into ~/.config/herdr-core/templates/"
+	@echo "  make check-baseline  Fail if baseline documents are deleted or renamed"
 	@echo "  make check-main    Verify main/ is clean and on detached HEAD"
 	@echo "  make wt-list       List active git worktrees"
 	@echo "  make status        Show main/ status, worktrees, and live hc terminals"
@@ -14,6 +15,9 @@ help:
 
 hc-install:
 	@./hc/install-templates.sh
+
+check-baseline:
+	@./scripts/check-baseline.sh
 
 check-main:
 	@./scripts/check-main-clean.sh
