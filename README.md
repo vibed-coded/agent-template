@@ -64,3 +64,48 @@ hc run --bg --name rev-123 --cwd worktrees/feat-123-example reviewer \
 # 7. After merge, clean up worktree + terminals
 ./scripts/wt-clean.sh feat-123-example impl-123 rev-123
 ```
+
+## Context budgets and PR review
+
+Agents load the shared rules in `AGENTS.md` and the instructions for their role
+from `hc/templates/*.md`. Put rationale, examples, and long procedures here or in
+on-demand topic docs, not in these prompts. Avoid repeating shared rules in each
+template; preserve essential safeguards where the shared file may not be available
+(such as the separate wiki clone).
+
+Contributors and reviewers of PRs touching these files should:
+
+1. Run `wc -w AGENTS.md hc/templates/*.md` from the scaffold root. Aim for
+   **at most 160 words in `AGENTS.md`** and **110 words per template**, including
+   frontmatter. Word counts are a simple stand-in for token counts.
+2. Check the diff for repeated rules, avoidable prose, and examples or procedures
+   that belong in on-demand docs. Don't remove safeguards just to hit a number.
+3. Explain any prompt growth or budget exception in the PR, and link to any
+   guidance moved out of the prompts.
+
+## Compact agent reports
+
+- **Tests and lint:** Report pass/fail, counts when available, and the first
+  actionable failure. Capture the full command output in a log file.
+- **Coverage:** Report the changed-line percentage and covered/total lines when
+  available; point to the full report file.
+- **Reviews:** Report the verdict and key findings with `file:line` references.
+  Where workspace rules permit, save lengthy notes in a supervisor-approved
+  report file outside the reviewed worktree. Otherwise link to the full PR review.
+
+Share paths that the recipient can access, not raw logs in tool output, prompts,
+PR summaries, or `hc send`. Don't include secrets in shared artifacts. For example:
+
+```sh
+hc send "$HC_SUPERVISOR_ID" "Tests: 1 failed, 32 passed; retry limit regression. Log: /path/to/tests.log"
+```
+
+## Persistent terminal context
+
+Reuse a persistent terminal for focused follow-ups on the same issue: it retains
+useful context, but a growing history can increase token spend on later turns.
+The supervisor should retire the terminal when context grows large (for example,
+when the harness compacts repeatedly) or work shifts to a new issue. Start fresh
+with a short handoff and links to the issue, PR, and relevant logs. After merge,
+the supervisor cleans up the worktree and the terminals it started by passing
+their names to `wt-clean.sh` as shown above.

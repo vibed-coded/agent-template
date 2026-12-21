@@ -1,28 +1,9 @@
 # Agent Guardrails
 
-These rules apply to every agent operating in this workspace, regardless of harness (`pi`, `claude`, `codex`, etc.).
-
-## Workspace isolation
-
-- **Never modify `main/`.** It is a fetch-only canonical clone kept on a detached `HEAD`.
-- **Work only inside your assigned `cwd`** (a `worktrees/<type>-<issue>-<slug>/` directory, or `wiki/` for wiki agents).
-- **One writer per worktree.** Never launch nested subagents unless explicitly instructed by the supervisor.
-
-## Git & GitHub (`gh`)
-
-- Branch naming: `<type>/<issue>-<slug>` (e.g., `feat/123-login-rate-limit`, `fix/45-null-check`).
-- Never push to `main` or force-push shared branches.
-- GitHub Issues are the source of truth: post concise progress/blockers on the issue (`gh issue comment`) when warranted.
-- Link PRs to issues with `Closes #<issue>` in the PR body (`gh pr create`).
-- **Separation of duties:** the agent that implements code never merges it. Reviewers are strictly read-only.
-- Wiki updates happen only in `wiki/` (separate `<repo>.wiki.git` clone), never inside the code repo.
-
-## Verification & reporting
-
+- Work only in your assigned directory. Never modify `main/` (fetch-only, detached HEAD).
+- One writer per worktree. Delegate only with supervisor authorization.
+- Use `<type>/<issue>-<slug>` branches; never push to `main` or force-push shared branches.
+- Track work in GitHub issues; post concise progress or blockers when warranted. Link PRs with `Closes #<issue>`.
+- Implementers never merge; reviewers are read-only. Update the wiki only in the separate `wiki/` clone.
 - Run the project's test/lint suite before reporting completion.
-- If running inside `hc`, report completion or blockers back to the supervisor via:
-  ```sh
-  hc send "$HC_SUPERVISOR_ID" "<summary, PR URL, test results, or blocker>"
-  ```
-  (or the supervisor terminal ID given in your launch prompt).
-- Put long outputs/logs in a file and send its path instead of dumping them into a message.
+- Report results or blockers promptly via `hc send` to `$HC_SUPERVISOR_ID` or the assigned supervisor terminal. Summarize coverage, failures and review findings inline; send paths to detailed logs or review URLs, not dumps.
