@@ -96,6 +96,7 @@ and—when run inside a project workspace root—main/ cleanliness and manifest 
 		})
 	} else {
 		var missing []string
+		var broken []string
 		var symlinks []string
 		for _, spec := range scaffold.HerdrTemplates {
 			name := path.Base(spec.Path)
@@ -106,10 +107,31 @@ and—when run inside a project workspace root—main/ cleanliness and manifest 
 				continue
 			}
 			if info.Mode()&os.ModeSymlink != 0 {
+				targetInfo, statErr := os.Stat(full)
+				if statErr != nil || !targetInfo.Mode().IsRegular() {
+					broken = append(broken, name)
+					continue
+				}
 				symlinks = append(symlinks, name)
+				continue
+			}
+			if !info.Mode().IsRegular() {
+				broken = append(broken, name)
 			}
 		}
-		if len(missing) > 0 {
+		if len(broken) > 0 {
+			var parts []string
+			parts = append(parts, fmt.Sprintf("broken/dangling template(s): %s", strings.Join(broken, ", ")))
+			if len(missing) > 0 {
+				parts = append(parts, fmt.Sprintf("missing: %s", strings.Join(missing, ", ")))
+			}
+			add(doctorCheck{
+				Name:   "herdr:templates",
+				Status: "fail",
+				Detail: fmt.Sprintf("invalid template(s) in %s (%s)", tplDir, strings.Join(parts, "; ")),
+				Hint:   "Run `agent-template hc install --force` to replace broken symlinks with embedded templates.",
+			})
+		} else if len(missing) > 0 {
 			add(doctorCheck{
 				Name:   "herdr:templates",
 				Status: "warn",

@@ -288,6 +288,9 @@ func (a *App) runWTClean(args []string) int {
 		return a.fail(jsonOut, "usage: agent-template wt clean [--dir <project-dir>] [--terminals-only | --stale] [--json] <worktree-name> [hc-terminal ...]")
 	}
 	wtName := pos[0]
+	if err := validateWorktreeName(wtName); err != nil {
+		return a.fail(jsonOut, err.Error())
+	}
 	explicit := pos[1:]
 	if stale && len(explicit) > 0 {
 		return a.fail(jsonOut, "--stale does not accept explicit terminal names")
@@ -360,6 +363,16 @@ func (a *App) runWTClean(args []string) int {
 		fmt.Fprint(a.Stdout, out.Stdout)
 	}
 	return 0
+}
+
+func validateWorktreeName(name string) error {
+	if name == "" || name == "." || name == ".." || strings.Contains(name, "/") || strings.Contains(name, "\\") {
+		return fmt.Errorf("expected a worktree name, not a path: %q", name)
+	}
+	if strings.HasPrefix(name, "-") {
+		return fmt.Errorf("invalid worktree name %q: must not start with '-'", name)
+	}
+	return nil
 }
 
 func parseStaleTSV(output string) []staleCandidate {

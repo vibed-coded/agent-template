@@ -70,10 +70,16 @@ run 'agent-template hc install' explicitly if needed.
 		return a.fail(jsonOut, "usage: agent-template init <repo-url> [dir] [--no-wiki] [--dry-run] [--json]")
 	}
 
-	repoURL := strings.TrimSpace(pos[0])
-	if repoURL == "" {
+	rawRepoURL := strings.TrimSpace(pos[0])
+	if rawRepoURL == "" {
 		return a.fail(jsonOut, "repo-url must not be empty")
 	}
+	repoURL, err := a.resolveRepoURL(rawRepoURL)
+	if err != nil {
+		return a.fail(jsonOut, err.Error())
+	}
+	callerWD, _ := a.Getwd()
+
 	dirArg := "."
 	if len(pos) == 2 {
 		dirArg = pos[1]
@@ -90,28 +96,42 @@ run 'agent-template hc install' explicitly if needed.
 		return a.fail(jsonOut, err.Error())
 	}
 
-	// Dual-use guard: refuse initializing inside an existing git working tree.
-	topLevel, insideGit, err := a.findContainingGitWorkTree(targetAbs)
+	// Dual-use guard: refuse initializing inside any git working tree, .git dir, or bare repo.
+	gitLoc, insideGit, err := a.findContainingGitDir(targetAbs)
 	if err != nil {
 		return a.fail(jsonOut, err.Error())
 	}
 	if insideGit {
-		repoHint := strings.TrimSuffix(filepath.Base(strings.TrimRight(repoURL, "/")), ".git")
+		repoHint := strings.TrimSuffix(filepath.Base(strings.TrimRight(rawRepoURL, "/")), ".git")
 		if repoHint == "" || repoHint == "." || repoHint == string(filepath.Separator) {
 			repoHint = "project"
 		}
 		return a.fail(jsonOut, fmt.Sprintf(
-			"target directory %q is inside an existing git repository (%q). "+
-				"agent-template init creates a separate workspace root containing main/ and worktrees/, distinct from a repo clone. "+
-				"Choose a directory outside any git working tree, e.g.: agent-template init %s ../%s-work",
-			targetAbs, topLevel, repoURL, repoHint,
+			"target directory %q is inside an existing git repository or metadata directory (%q). "+
+				"agent-template init creates a separate workspace root containing main/ and worktrees/, distinct from a repo clone or bare repo. "+
+				"Choose a directory outside any git repository, e.g.: agent-template init %s ../%s-work",
+			targetAbs, gitLoc, rawRepoURL, repoHint,
 		))
+	}
+
+	// Confine all workspace filesystem operations: reject symlinks or non-directory/non-regular entries
+	// on intermediate directories, scaffold files, and the manifest path before touching disk.
+	for _, relDir := range []string{"worktrees", "docs", "scripts", ".agent-template"} {
+		if err := ensureWorkspaceSubpathSafe(targetAbs, relDir, true); err != nil {
+			return a.fail(jsonOut, err.Error())
+		}
+	}
+	if err := ensureWorkspaceSubpathSafe(targetAbs, manifestRelPath, false); err != nil {
+		return a.fail(jsonOut, err.Error())
 	}
 
 	// Plan scaffold files without overwriting any existing file.
 	plans := make([]filePlan, 0, len(scaffold.ProjectFiles))
 	var conflicts []string
 	for _, spec := range scaffold.ProjectFiles {
+		if err := ensureWorkspaceSubpathSafe(targetAbs, spec.Path, false); err != nil {
+			return a.fail(jsonOut, err.Error())
+		}
 		content, err := fs.ReadFile(scaffold.Assets, spec.Path)
 		if err != nil {
 			return a.fail(jsonOut, fmt.Sprintf("read embedded asset %s: %v", spec.Path, err))
@@ -175,7 +195,7 @@ run 'agent-template hc install' explicitly if needed.
 			return a.fail(jsonOut, fmt.Sprintf("cannot inspect origin remote in %s: %s", mainDir, strings.TrimSpace(originRes.Stderr)))
 		}
 		actualOrigin := strings.TrimSpace(originRes.Stdout)
-		if normalizeRepoURL(actualOrigin) != normalizeRepoURL(repoURL) {
+		if normalizeRepoURL(actualOrigin, mainDir) != normalizeRepoURL(repoURL, callerWD) {
 			return a.fail(jsonOut, fmt.Sprintf(
 				"existing main/ remote origin (%q) does not match requested repo (%q); choose a different project directory",
 				actualOrigin, repoURL,
@@ -245,31 +265,35 @@ run 'agent-template hc install' explicitly if needed.
 		return 0
 	}
 
-	// Apply filesystem changes safely.
-	if err := os.MkdirAll(filepath.Join(targetAbs, "worktrees"), 0o755); err != nil {
-		return a.fail(jsonOut, fmt.Sprintf("create worktrees directory: %v", err))
+	// Clone or fetch main/ BEFORE writing scaffold files so a failed clone
+	// never leaves partial scaffold files or worktrees/ behind.
+	var createdDirs []string
+	if !mainExists {
+		for cur := targetAbs; ; {
+			if _, err := os.Lstat(cur); err == nil {
+				break
+			}
+			createdDirs = append(createdDirs, cur)
+			parent := filepath.Dir(cur)
+			if parent == cur {
+				break
+			}
+			cur = parent
+		}
 	}
 
-	for _, fp := range plans {
-		if fp.Status != "created" {
-			continue
-		}
-		dest := filepath.Join(targetAbs, filepath.FromSlash(fp.Path))
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-			return a.fail(jsonOut, fmt.Sprintf("create parent directory for %s: %v", dest, err))
-		}
-		if err := writeFileExclusive(dest, fp.content, fp.modeBits); err != nil {
-			return a.fail(jsonOut, fmt.Sprintf("write %s: %v", dest, err))
-		}
-	}
-
-	// Clone or fetch main/, then detach HEAD.
 	if mainExists {
 		if out, err := a.runGit(mainDir, "fetch", "--prune", "origin"); err != nil {
 			return a.fail(jsonOut, fmt.Sprintf("git fetch in %s failed: %s", mainDir, strings.TrimSpace(out.Stderr)))
 		}
 	} else {
+		if err := os.MkdirAll(targetAbs, 0o755); err != nil {
+			return a.fail(jsonOut, fmt.Sprintf("create project directory %s: %v", targetAbs, err))
+		}
 		if out, err := a.runGit(targetAbs, "clone", repoURL, mainDir); err != nil {
+			for _, d := range createdDirs {
+				_ = os.Remove(d)
+			}
 			return a.fail(jsonOut, fmt.Sprintf("git clone %s failed: %s", repoURL, strings.TrimSpace(out.Stderr)))
 		}
 	}
@@ -288,6 +312,24 @@ run 'agent-template hc install' explicitly if needed.
 	mainChecked.Action = mainRes.Action
 	if !mainChecked.OK {
 		return a.fail(jsonOut, mainChecked.Error)
+	}
+
+	// Apply workspace scaffold files safely only after main/ is ready.
+	if err := os.MkdirAll(filepath.Join(targetAbs, "worktrees"), 0o755); err != nil {
+		return a.fail(jsonOut, fmt.Sprintf("create worktrees directory: %v", err))
+	}
+
+	for _, fp := range plans {
+		if fp.Status != "created" {
+			continue
+		}
+		dest := filepath.Join(targetAbs, filepath.FromSlash(fp.Path))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return a.fail(jsonOut, fmt.Sprintf("create parent directory for %s: %v", dest, err))
+		}
+		if err := writeFileExclusive(dest, fp.content, fp.modeBits); err != nil {
+			return a.fail(jsonOut, fmt.Sprintf("write %s: %v", dest, err))
+		}
 	}
 
 	// Optional wiki clone.
@@ -355,6 +397,38 @@ run 'agent-template hc install' explicitly if needed.
 	}
 	a.printInitHuman(res)
 	return 0
+}
+
+// ensureWorkspaceSubpathSafe verifies that every existing path component from root
+// down to relPath is confined within root (no symlinks on intermediate directories
+// or final entry, and directories/files match the expected kind).
+func ensureWorkspaceSubpathSafe(root, relPath string, expectDir bool) error {
+	parts := strings.Split(filepath.ToSlash(relPath), "/")
+	cur := root
+	for i, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return fmt.Errorf("inspect %s: %w", cur, err)
+		}
+		isLast := i == len(parts)-1
+		if !isLast || expectDir {
+			if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+				return fmt.Errorf("%s must be a real directory inside the workspace (not a symlink or file); remove or move it before init", cur)
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s exists and is not a regular file (symlink or directory); remove or move it before init", cur)
+		}
+	}
+	return nil
 }
 
 func writeFileExclusive(path string, data []byte, mode fs.FileMode) error {

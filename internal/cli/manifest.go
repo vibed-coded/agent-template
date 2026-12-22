@@ -53,7 +53,23 @@ func loadManifest(path string) (*Manifest, error) {
 }
 
 func writeManifest(path string, m *Manifest) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	dir := filepath.Dir(path)
+	if info, err := os.Lstat(dir); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("manifest directory %s must be a real directory (not a symlink)", dir)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("inspect manifest directory %s: %w", dir, err)
+	}
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("manifest path %s must be a regular file (not a symlink or directory)", path)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("inspect manifest %s: %w", path, err)
+	}
+
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create manifest directory: %w", err)
 	}
 	data, err := json.MarshalIndent(m, "", "  ")
@@ -61,9 +77,32 @@ func writeManifest(path string, m *Manifest) error {
 		return fmt.Errorf("marshal manifest: %w", err)
 	}
 	data = append(data, '\n')
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		return fmt.Errorf("write manifest %s: %w", path, err)
+
+	tmp, err := os.CreateTemp(dir, ".manifest-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp manifest in %s: %w", dir, err)
 	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write temp manifest %s: %w", tmpPath, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp manifest %s: %w", tmpPath, err)
+	}
+	if err := os.Chmod(tmpPath, 0o644); err != nil {
+		return fmt.Errorf("chmod temp manifest %s: %w", tmpPath, err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return fmt.Errorf("install manifest %s: %w", path, err)
+	}
+	cleanup = false
 	return nil
 }
 

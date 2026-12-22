@@ -236,12 +236,16 @@ func boolFlag(flags map[string]string, name string) bool {
 
 func (a *App) resolveDir(dirFlag string) (string, error) {
 	dir := dirFlag
-	if dir == "" {
+	if dir == "" || !filepath.IsAbs(dir) {
 		wd, err := a.Getwd()
 		if err != nil {
 			return "", fmt.Errorf("resolve current working directory: %w", err)
 		}
-		dir = wd
+		if dir == "" {
+			dir = wd
+		} else {
+			dir = filepath.Join(wd, dir)
+		}
 	}
 	abs, err := filepath.Abs(dir)
 	if err != nil {

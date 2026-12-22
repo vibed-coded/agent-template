@@ -1133,3 +1133,240 @@ func TestEdgeCasesSymlinkDestNonWorkspaceAndHCUnavailable(t *testing.T) {
 		t.Fatalf("expected corrupt manifest fail, got code=%d out=%s", code, out)
 	}
 }
+
+func TestInitConfinesWritesAndRejectsGitMetadataTargets(t *testing.T) {
+	h := newHarness(t)
+	repo := h.createBareRepo("confined.git")
+
+	// 1. Symlinked .agent-template/manifest.json must not overwrite external target.
+	wsManifestSym := filepath.Join(h.root, "ws-manifest-sym")
+	if err := os.MkdirAll(filepath.Join(wsManifestSym, ".agent-template"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(h.root, "victim.txt")
+	if err := os.WriteFile(victim, []byte("do not touch\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(wsManifestSym, ".agent-template", "manifest.json")); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := h.run(h.root, "init", repo, wsManifestSym, "--json"); code == 0 || !strings.Contains(out, "not a regular file") {
+		t.Fatalf("expected symlinked manifest rejection, got code=%d out=%s", code, out)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "do not touch\n" {
+		t.Fatalf("external symlink target was overwritten: %q", string(b))
+	}
+
+	// 2. Symlinked intermediate directories (scripts, docs, worktrees, .agent-template) must fail closed.
+	for _, sub := range []string{"scripts", "docs", "worktrees", ".agent-template"} {
+		t.Run("symlink_"+sub, func(t *testing.T) {
+			ws := filepath.Join(h.root, "ws-sym-"+sub)
+			extDir := filepath.Join(h.root, "ext-"+sub)
+			if err := os.MkdirAll(ws, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(extDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(extDir, filepath.Join(ws, sub)); err != nil {
+				t.Fatal(err)
+			}
+			if code, out, _ := h.run(h.root, "init", repo, ws, "--json"); code == 0 || !strings.Contains(out, "real directory") {
+				t.Fatalf("expected symlinked %s/ rejection, got code=%d out=%s", sub, code, out)
+			}
+			entries, err := os.ReadDir(extDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 0 {
+				t.Fatalf("init wrote into external symlinked %s/ directory: %v", sub, entries)
+			}
+		})
+	}
+
+	// 3. Bare repo and .git metadata directory targets must be refused (including --dry-run).
+	cloneDir := filepath.Join(h.root, "regular-clone")
+	h.git(h.root, "clone", repo, cloneDir)
+	for _, target := range []string{
+		repo,
+		filepath.Join(repo, "hooks"),
+		filepath.Join(cloneDir, ".git"),
+		filepath.Join(cloneDir, ".git", "hooks"),
+	} {
+		code, out, _ := h.run(h.root, "init", repo, target, "--dry-run", "--json")
+		if code == 0 || !strings.Contains(out, "existing git repository or metadata directory") {
+			t.Fatalf("expected git metadata target %s to be refused, got code=%d out=%s", target, code, out)
+		}
+	}
+}
+
+func TestInitRelativeLocalRepoAndCleanCloneFailure(t *testing.T) {
+	h := newHarness(t)
+	_ = h.createBareRepo("myrepo.git")
+	_ = h.createBareRepo("myrepo.wiki.git")
+
+	// Relative local repo path + relative target dir resolved against caller cwd (h.root).
+	code, out, errOut := h.run(h.root, "init", "./myrepo.git", "./ws-rel", "--json")
+	if code != 0 {
+		t.Fatalf("init with relative local repo failed (%d): %s %s", code, out, errOut)
+	}
+	res := readJSON[initResult](t, out)
+	if !res.OK || !res.Main.Clean || !res.Main.Detached {
+		t.Fatalf("unexpected relative init result: %+v", res)
+	}
+	if res.Wiki.Status != "cloned" {
+		t.Fatalf("expected relative wiki to be cloned, got %+v", res.Wiki)
+	}
+
+	// Re-running init with the same relative paths succeeds idempotently.
+	code, out, errOut = h.run(h.root, "init", "./myrepo.git", "./ws-rel", "--json")
+	if code != 0 {
+		t.Fatalf("re-init with relative local repo failed (%d): %s %s", code, out, errOut)
+	}
+	if got := readJSON[initResult](t, out).Wiki.Status; got != "exists" {
+		t.Fatalf("expected wiki exists on re-init, got %q", got)
+	}
+
+	// Failed clone against a brand-new directory leaves no directory and no scaffold files.
+	badNew := filepath.Join(h.root, "nested", "ws-bad")
+	code, out, _ = h.run(h.root, "init", "./does-not-exist.git", "./nested/ws-bad", "--json")
+	if code == 0 || !strings.Contains(out, "git clone") {
+		t.Fatalf("expected clone failure, got code=%d out=%s", code, out)
+	}
+	if _, err := os.Stat(badNew); !os.IsNotExist(err) {
+		t.Fatalf("failed clone must not leave newly created directory %s behind", badNew)
+	}
+	if _, err := os.Stat(filepath.Join(h.root, "nested")); !os.IsNotExist(err) {
+		t.Fatalf("failed clone must not leave newly created parent directory behind")
+	}
+
+	// Failed clone against an existing empty directory leaves it completely empty.
+	emptyExisting := filepath.Join(h.root, "ws-empty")
+	if err := os.MkdirAll(emptyExisting, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ = h.run(h.root, "init", "./does-not-exist.git", "./ws-empty", "--json")
+	if code == 0 || !strings.Contains(out, "git clone") {
+		t.Fatalf("expected clone failure on empty dir, got code=%d out=%s", code, out)
+	}
+	entries, err := os.ReadDir(emptyExisting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("failed clone left partial scaffold files in %s: %v", emptyExisting, entries)
+	}
+}
+
+func TestWTCleanRejectsFlagShapedAndInvalidWorktreeNames(t *testing.T) {
+	h := newHarness(t)
+	mockData := filepath.Join(h.root, "flag-mock.json")
+	mockLog := filepath.Join(h.root, "flag-mock.log")
+	h.installMockHCAndGH(mockData, mockLog)
+	repo := h.createBareRepo("flagguard.git")
+	ws := filepath.Join(h.root, "ws")
+	if code, _, errOut := h.run(h.root, "init", repo, ws); code != 0 {
+		t.Fatalf("init failed: %s", errOut)
+	}
+	if code, _, errOut := h.run(ws, "wt", "new", "feat", "102", "flagtest"); code != 0 {
+		t.Fatalf("wt new failed: %s", errOut)
+	}
+	wtPath := filepath.Join(ws, "worktrees", "feat-102-flagtest")
+	if resolved, err := filepath.EvalSymlinks(wtPath); err == nil {
+		wtPath = resolved
+	}
+	h.saveMock(mockData, mockState{
+		Terminals: []mockTerminal{
+			{Address: "t2", CWD: wtPath, Parent: "t1", State: "live", Labels: map[string]string{"owner": "t1", "issue": "102", "role": "implementer"}},
+		},
+	})
+
+	for _, args := range [][]string{
+		{"wt", "clean", "--json", "--", "--terminals-only", "feat-102-flagtest"},
+		{"wt", "clean", "--json", "--", "--stale", "feat-102-flagtest"},
+		{"wt", "clean", "--json", "--", "-x"},
+		{"wt", "clean", "--json", "."},
+		{"wt", "clean", "--json", ".."},
+		{"wt", "clean", "--json", "sub/name"},
+	} {
+		code, out, _ := h.run(ws, args...)
+		if code == 0 {
+			t.Fatalf("expected invalid worktree name rejection for %v, got code=0 out=%s", args, out)
+		}
+		env := readJSON[errorEnvelope](t, out)
+		if env.OK {
+			t.Fatalf("expected ok=false for %v, got %+v", args, env)
+		}
+	}
+	if calls := readCalls(t, mockLog); len(calls) != 0 {
+		t.Fatalf("invalid worktree names must fail before invoking hc/gh, saw %v", calls)
+	}
+}
+
+func TestDoctorDetectsDanglingTemplateSymlinks(t *testing.T) {
+	h := newHarness(t)
+	mockData := filepath.Join(h.root, "doc-mock.json")
+	mockLog := filepath.Join(h.root, "doc-mock.log")
+	h.installMockHCAndGH(mockData, mockLog)
+
+	tplDir := filepath.Join(h.xdgConfig, "herdr-core", "templates")
+	if err := os.MkdirAll(tplDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range scaffold.HerdrTemplates {
+		name := filepath.Base(spec.Path)
+		if err := os.Symlink(filepath.Join(h.root, "deleted-clone", name), filepath.Join(tplDir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Dangling symlinks must fail doctor with an actionable hc install --force hint.
+	code, out, _ := h.run(h.root, "doctor", "--json")
+	if code == 0 {
+		t.Fatalf("expected doctor to fail on dangling template symlinks, got code=0 out=%s", out)
+	}
+	doc := readJSON[doctorResult](t, out)
+	var tplCheck *doctorCheck
+	for i := range doc.Checks {
+		if doc.Checks[i].Name == "herdr:templates" {
+			tplCheck = &doc.Checks[i]
+			break
+		}
+	}
+	if tplCheck == nil || tplCheck.Status != "fail" || !strings.Contains(tplCheck.Detail, "broken/dangling") || !strings.Contains(tplCheck.Hint, "hc install --force") {
+		t.Fatalf("expected broken/dangling herdr:templates fail with --force hint, got %+v", tplCheck)
+	}
+
+	// Replacing dangling symlinks via hc install --force fixes doctor.
+	if code, _, errOut := h.run(h.root, "hc", "install", "--force"); code != 0 {
+		t.Fatalf("hc install --force failed: %s", errOut)
+	}
+	code, out, errOut := h.run(h.root, "doctor", "--json")
+	if code != 0 {
+		t.Fatalf("doctor after hc install --force failed (%d): %s %s", code, out, errOut)
+	}
+
+	// Valid symlinks to real files still report ok (symlinked).
+	realDir := filepath.Join(h.root, "real-tpls")
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range scaffold.HerdrTemplates {
+		name := filepath.Base(spec.Path)
+		realFile := filepath.Join(realDir, name)
+		if err := os.WriteFile(realFile, []byte("# valid\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		dest := filepath.Join(tplDir, name)
+		if err := os.Remove(dest); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(realFile, dest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out, errOut = h.run(h.root, "doctor", "--json")
+	if code != 0 || !strings.Contains(out, "4 symlinked") {
+		t.Fatalf("expected doctor ok with 4 symlinked valid templates, got code=%d out=%s err=%s", code, out, errOut)
+	}
+}

@@ -150,9 +150,11 @@ func (a *App) runGit(dir string, args ...string) (cmdResult, error) {
 	return res, nil
 }
 
-// findContainingGitWorkTree walks up from targetDir to the nearest existing directory
-// and checks whether it is inside a git working tree. Returns (topLevel, true, nil) if so.
-func (a *App) findContainingGitWorkTree(targetDir string) (string, bool, error) {
+// findContainingGitDir walks up from targetDir to the nearest existing directory
+// and checks whether it is inside a git working tree or a git metadata directory
+// (such as a bare repository or a .git/ directory).
+// Returns (gitLocation, true, nil) when inside any git repo or metadata directory.
+func (a *App) findContainingGitDir(targetDir string) (string, bool, error) {
 	probe := targetDir
 	for {
 		info, err := os.Lstat(probe)
@@ -175,15 +177,59 @@ func (a *App) findContainingGitWorkTree(targetDir string) (string, bool, error) 
 		probe = parent
 	}
 
-	res, err := a.runGit(probe, "rev-parse", "--is-inside-work-tree")
-	if err != nil || strings.TrimSpace(res.Stdout) != "true" {
-		return "", false, nil
+	inWorkTree, wtErr := a.runGit(probe, "rev-parse", "--is-inside-work-tree")
+	if wtErr == nil && strings.TrimSpace(inWorkTree.Stdout) == "true" {
+		topRes, err := a.runGit(probe, "rev-parse", "--show-toplevel")
+		if err != nil {
+			return probe, true, nil
+		}
+		return strings.TrimSpace(topRes.Stdout), true, nil
 	}
-	topRes, err := a.runGit(probe, "rev-parse", "--show-toplevel")
+
+	inGitDir, gdErr := a.runGit(probe, "rev-parse", "--is-inside-git-dir")
+	if gdErr == nil && strings.TrimSpace(inGitDir.Stdout) == "true" {
+		gdRes, err := a.runGit(probe, "rev-parse", "--absolute-git-dir")
+		if err != nil {
+			return probe, true, nil
+		}
+		return strings.TrimSpace(gdRes.Stdout), true, nil
+	}
+
+	// Also guard bare repositories explicitly in case rev-parse output differs.
+	isBare, bareErr := a.runGit(probe, "rev-parse", "--is-bare-repository")
+	if bareErr == nil && strings.TrimSpace(isBare.Stdout) == "true" {
+		gdRes, err := a.runGit(probe, "rev-parse", "--absolute-git-dir")
+		if err != nil {
+			return probe, true, nil
+		}
+		return strings.TrimSpace(gdRes.Stdout), true, nil
+	}
+
+	return "", false, nil
+}
+
+// isRemoteRepoURL reports whether raw looks like a URL or scp-like SSH remote
+// rather than a local filesystem path.
+func isRemoteRepoURL(raw string) bool {
+	if strings.Contains(raw, "://") {
+		return true
+	}
+	beforeSlash, _, _ := strings.Cut(raw, "/")
+	return strings.Contains(beforeSlash, ":")
+}
+
+// resolveRepoURL resolves local relative repository paths against caller cwd (a.Getwd)
+// while preserving remote URLs and scp-like remotes unchanged.
+func (a *App) resolveRepoURL(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" || isRemoteRepoURL(s) || filepath.IsAbs(s) {
+		return s, nil
+	}
+	wd, err := a.Getwd()
 	if err != nil {
-		return probe, true, nil
+		return "", fmt.Errorf("resolve current working directory for repo path %q: %w", s, err)
 	}
-	return strings.TrimSpace(topRes.Stdout), true, nil
+	return filepath.Abs(filepath.Join(wd, s))
 }
 
 type mainStatus struct {
@@ -253,10 +299,14 @@ func (a *App) checkMainClean(projectDir string) mainStatus {
 
 // normalizeRepoURL normalizes minor URL formatting differences (trailing slash / .git)
 // so re-running init with equivalent URLs succeeds while different repos fail closed.
-func normalizeRepoURL(raw string) string {
+// Relative local paths are resolved against wd.
+func normalizeRepoURL(raw, wd string) string {
 	s := strings.TrimSpace(raw)
 	s = strings.TrimRight(s, "/")
-	if !strings.Contains(s, "://") && !strings.Contains(s, ":") {
+	if !isRemoteRepoURL(s) {
+		if !filepath.IsAbs(s) && wd != "" {
+			s = filepath.Join(wd, s)
+		}
 		if abs, err := filepath.Abs(s); err == nil {
 			s = abs
 		}
