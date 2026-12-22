@@ -49,7 +49,7 @@ A successful measurement can still reveal gaps that need tests.
 For slow suites, start a background program in the worktree (not another agent):
 
 ```sh
-hc run --bg --name cov-123 --cwd "$PWD" 'make coverage BASE_REF=origin/main > coverage-run.log 2>&1'
+hc run --bg --rm --name cov-123 --cwd "$PWD" 'make coverage BASE_REF=origin/main > coverage-run.log 2>&1'
 hc wait cov-123
 ```
 

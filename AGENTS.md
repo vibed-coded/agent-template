@@ -8,7 +8,7 @@
 - Deleting/renaming `docs/BASELINE.md`-listed files requires explicit issue requirement and PR explanation.
 - No embedded Python (`python -c`, heredocs) in shell scripts or multiline shell in Python files. Invoke standalone scripts in their own language.
 - Run tests/linters before completion.
-- Promptly `hc send` supervisor results/blockers; link logs/reviews, no dumps.
+- Promptly `hc send` `$HC_SUPERVISOR_ID` results/blockers; link logs/reviews, no dumps.
 
 ## CI boundaries
 

@@ -28,6 +28,15 @@ if [[ "$TARGET_ABS" != "$TEMPLATE_ROOT" ]]; then
   cp -n "$TEMPLATE_ROOT/AGENTS.md" "$TARGET_ABS/AGENTS.md" 2>/dev/null || true
   cp -n "$TEMPLATE_ROOT/Makefile" "$TARGET_ABS/Makefile" 2>/dev/null || true
   cp -n "$TEMPLATE_ROOT/.gitignore" "$TARGET_ABS/.gitignore" 2>/dev/null || true
+  mkdir -p "$TARGET_ABS/docs"
+  coverage_doc="$TARGET_ABS/docs/COVERAGE.md"
+  if [[ ! -f "$coverage_doc" ]]; then
+    if [[ -e "$coverage_doc" || -L "$coverage_doc" ]]; then
+      printf 'ERROR: %s exists but is not a regular file.\n' "$coverage_doc" >&2
+      exit 1
+    fi
+    cp "$TEMPLATE_ROOT/docs/COVERAGE.md" "$coverage_doc"
+  fi
   mkdir -p "$TARGET_ABS/scripts"
   cp -n "$TEMPLATE_ROOT"/scripts/*.sh "$TARGET_ABS/scripts/" 2>/dev/null || true
   chmod +x "$TARGET_ABS"/scripts/*.sh
