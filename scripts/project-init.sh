@@ -39,6 +39,8 @@ if [[ "$TARGET_ABS" != "$TEMPLATE_ROOT" ]]; then
   fi
   mkdir -p "$TARGET_ABS/scripts"
   cp -n "$TEMPLATE_ROOT"/scripts/*.sh "$TARGET_ABS/scripts/" 2>/dev/null || true
+  # Backfill the discovery helper for existing initialized projects too.
+  cp -n "$TEMPLATE_ROOT/scripts/wt-terminals.py" "$TARGET_ABS/scripts/"
   chmod +x "$TARGET_ABS"/scripts/*.sh
 fi
 
