@@ -234,12 +234,13 @@ the issues that need it.
    the human merge gate: require human approval before the human/lead merges,
    following the configured policy. After merge, update GitHub, recompute the
    ready queue, and clean up that issue's worktree and terminals. Verify the PR
-   is merged and the worktree is clean before cleanup; do not force removal or
-   clean active, queued, or unmerged work.
+   is merged and the worktree is clean before removal; do not force removal or
+   remove active, queued, or unmerged work. If a PR is closed unmerged, retire
+   its terminals but preserve the worktree until the human decides its fate.
 
 Use `hc wait --children any` (or `all` when draining completions) to react to
-implementer and reviewer reports without polling. The launch, review, and
-cleanup commands below retain the concrete terminal names and flags.
+implementer and reviewer reports without polling. The supervisor owns cleanup
+of its own children; see the lifecycle and inspection instructions below.
 
 #### Worked scheduling example: catalog, cart, and checkout
 
@@ -256,9 +257,11 @@ Launch the two independent workstreams concurrently:
 ```bash
 ./scripts/wt-new.sh feat 301 catalog-api
 ./scripts/wt-new.sh feat 302 cart-api
-hc run --bg --name impl-301 --cwd worktrees/feat-301-catalog-api implementer \
+hc run --bg --name impl-301 --cwd "$PWD/worktrees/feat-301-catalog-api" \
+  --label "owner=$HC_TERMINAL_ID" --label issue=301 --label role=implementer implementer \
   "Implement #301. Own only its declared files; test and open a PR with Closes #301."
-hc run --bg --name impl-302 --cwd worktrees/feat-302-cart-api implementer \
+hc run --bg --name impl-302 --cwd "$PWD/worktrees/feat-302-cart-api" \
+  --label "owner=$HC_TERMINAL_ID" --label issue=302 --label role=implementer implementer \
   "Implement #302. Own only its declared files; test and open a PR with Closes #302."
 ```
 
@@ -280,8 +283,9 @@ rather than launching both.
 
 ### Supervisor steps / manual fallback
 
-Normally the supervisor runs these steps on your behalf from the project root.
-Use them directly only when driving a single issue manually:
+Normally the supervisor runs these steps from its own Herdr terminal in the
+project root. Manual operators need to be in that owning terminal too for
+label discovery (`$HC_TERMINAL_ID` identifies the owner):
 
 ```bash
 # Create an issue and isolated worktree
@@ -289,18 +293,29 @@ gh -R <owner>/<repo> issue create --title "feat: example"
 ./scripts/wt-new.sh feat 123 example
 
 # Launch an implementer in that worktree
-hc run --bg --name impl-123 --cwd worktrees/feat-123-example implementer \
+hc run --bg --name impl-123 --cwd "$PWD/worktrees/feat-123-example" \
+  --label "owner=$HC_TERMINAL_ID" --label issue=123 --label role=implementer implementer \
   "Implement #123. Run tests and open a PR with 'Closes #123'."
 
-# Wait for completion without polling
+hc ls --table
 hc wait --children any
 
 # Review in a separate read-only agent
-hc run --bg --name rev-123 --cwd worktrees/feat-123-example reviewer \
+hc run --bg --name rev-123 --cwd "$PWD/worktrees/feat-123-example" \
+  --label "owner=$HC_TERMINAL_ID" --label issue=123 --label role=reviewer reviewer \
   "Review the PR for #123. Read-only."
+hc wait --children any
 
-# After merge, clean up worktree + terminals
-./scripts/wt-clean.sh feat-123-example impl-123 rev-123
+# When the reviewer has reported and no further review turns are needed:
+hc kill rev-123
+hc rm rev-123
+
+# Inspect without killing; after confirming merge and a clean worktree, retire the rest
+./scripts/wt-clean.sh --stale feat-123-example
+./scripts/wt-clean.sh feat-123-example
+
+# Instead, if the PR closed unmerged, preserve the worktree:
+./scripts/wt-clean.sh --terminals-only feat-123-example
 ```
 
 ## Context budgets and PR review
@@ -333,6 +348,8 @@ installer uses an isolated config directory, not `~/.config`):
   for script in scripts/*.sh hc/install-templates.sh; do bash -n "$script"; done
   make help
   ./scripts/check-baseline.sh
+  ./tests/check-baseline.sh
+  python3 tests/test-wt-clean.py
   python3 - <<'PY'
 from pathlib import Path
 
@@ -387,8 +404,36 @@ hc send "$HC_SUPERVISOR_ID" "Tests: 1 failed, 32 passed; retry limit regression.
 
 Reuse a persistent terminal for focused follow-ups on the same issue: it retains
 useful context, but a growing history can increase token spend on later turns.
-The supervisor should retire the terminal when context grows large (for example,
-when the harness compacts repeatedly) or work shifts to a new issue. Start fresh
-with a short handoff and links to the issue, PR, and relevant logs. After merge,
-the supervisor cleans up the worktree and the terminals it started by passing
-their names to `wt-clean.sh` as shown above.
+Retire it when context grows large or work shifts to a new issue, and start fresh
+with links to the issue, PR, and logs. The supervisor owns its children's cleanup:
+a reviewer can be killed and removed once its final report is collected and no
+more turns are needed; keep an implementer available for review fixes, then
+retire it after merge or closure without merge. `hc kill` then `hc rm` is the
+sequence (a finished terminal only needs `hc rm`). Children normally end when
+the supervisor ends unless launched with `--outlive-parent`.
+
+Reviewers can be launched with `--rm` to remove their terminal on **process
+exit**, not when an interactive agent merely reports done. This loses the saved
+screen/history and makes follow-up turns impossible after exit; keep the default
+if review evidence or further turns may be needed. Collect the report first.
+
+`wt-clean.sh --stale <worktree>` is a **non-destructive**, per-worktree inventory
+of the current supervisor's labeled children that are finished or whose same-repo
+PR for the worktree branch is merged/closed (an open PR suppresses the latter
+classification). It queries `hc` and `gh` and requires GitHub access; it does not
+prove a live terminal is safe to stop. Inspect status with `hc ls --table` and
+`hc get <address>`, verify the PR and worktree, then decide. It never kills.
+
+Discovery and inspection require Python 3, `hc`, a local supervisor's
+`HC_TERMINAL_ID`, and a worktree named `<type>-<issue>-<slug>`. Each candidate
+must have the exact worktree launch cwd, that supervisor as parent, and matching
+`owner`, `issue`, and `role=implementer` or `role=reviewer` labels. Ambiguous
+metadata fails closed; other supervisors' or projects' terminals are not claimed.
+If discovery fails, inspect the terminal metadata and resolve it first. For old
+unlabeled terminals, `./scripts/wt-clean.sh <worktree> <terminal> ...` retains
+the explicit-name interface without Python; supplying names is an operator
+assertion that those terminals are owned and safe to stop. `--terminals-only`
+also accepts explicit names. Never name another supervisor's or unowned terminal.
+Neither mode verifies merge status: the supervisor must do so before worktree
+removal. Dirty/untracked worktrees are not force-removed. Missing worktrees are
+not globally pruned, to avoid touching unrelated worktree metadata.
