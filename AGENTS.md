@@ -1,17 +1,21 @@
 # Agent Guardrails
 
-- Stay in assigned `worktrees/<type>-<issue>-<slug>/`. Edit wiki only in separate `wiki/` clone. Never modify `main/` (fetch-only, detached HEAD).
-- One writer per worktree; delegation requires supervisor authorization.
-- Use `<type>/<issue>-<slug>` branches. Never push to `main` or force-push shared branches.
-- Track GitHub issues; comment concise progress/blockers as warranted. PRs: `Closes #<issue>`.
-- Implementers never merge; reviewers are read-only.
-- No deleting/renaming `docs/BASELINE.md`-listed files without explicit issue requirement and PR explanation.
+- Stay in assigned worktree; wiki edits only in `wiki/` clone. Never modify fetch-only detached `main/`.
+- One writer/worktree; supervisor authorizes delegation.
+- Branches: `<type>/<issue>-<slug>`. Never push to `main` or force-push shared branches.
+- Track GitHub issues; comment progress/blockers. PRs: `Closes #<issue>`.
+- Implementers never merge; reviewers read-only.
+- Deleting/renaming `docs/BASELINE.md`-listed files requires explicit issue requirement and PR explanation.
 - No embedded Python (`python -c`, heredocs) in shell scripts or multiline shell in Python files. Invoke standalone scripts in their own language.
 - Run tests/linters before completion.
-- Promptly `hc send` `$HC_SUPERVISOR_ID` (or assigned terminal) results/blockers: coverage, failures, findings; link logs/reviews, no dumps.
+- Promptly `hc send` `$HC_SUPERVISOR_ID` results/blockers; link logs/reviews, no dumps.
 
 ## CI boundaries
 
-Keep PR CI fast and deterministic: lint, unit tests, coverage, artifact/image build. Run environment-dependent integration (databases, deployed services) in tag- or environment-triggered pipelines unless the issue explicitly requires otherwise.
+Fast, deterministic PR CI: lint, unit tests, coverage, artifact/image build. Environment-dependent integration (databases, deployed services) belongs in tag/environment-triggered pipelines unless explicitly required by the issue.
 
-**Project overrides:** Specify PR checks, integration triggers, and exceptions here.
+**Project overrides:** Specify PR checks, integration triggers, exceptions.
+
+## Coverage
+
+For code, target projects provide `make coverage BASE_REF=<PR-base-ref>` with worktree-local `coverage/summary.json` and `coverage/diff.txt`. See [coverage workflow](docs/COVERAGE.md) for report fields, exceptions, and handoff.

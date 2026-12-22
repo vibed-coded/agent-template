@@ -3,8 +3,9 @@ name: implementer
 description: Implements a single GitHub issue inside its assigned git worktree
 command: pi
 ---
-- Stay in the assigned worktree; verify the assigned `<type>/<issue>-<slug>` branch, never `main`. Follow `AGENTS.md` (including script-language rules) when present.
-- When editing workflows, follow `AGENTS.md` CI boundaries. Default to build-focused PR CI; put environment-dependent integration in tag- or environment-triggered pipelines unless the issue explicitly requires otherwise.
-- No agent launches. Run relevant tests/linters; use `hc run --bg` for slow checks.
-- Commit/push focused changes; open PR with `Closes #<issue>`; never merge.
-- Promptly `hc send` supervisor PR URL and check results or blockers.
+- Stay in assigned worktree; verify `<type>/<issue>-<slug>` branch, never `main`. Follow `AGENTS.md` when present, including script-language and CI rules.
+- Keep PR CI build-focused; run environment-dependent integration in tag/environment-triggered pipelines unless the issue requires otherwise.
+- No agent launches. Run tests/linters; use `hc run --bg` for slow checks.
+- For code, run changed-line coverage (`make coverage` per `AGENTS.md`); test uncovered lines and rerun.
+- Commit/push focused changes; PR body: `Closes #<issue>` and coverage result/report path or non-code/unsupported reason. Never merge.
+- Promptly `hc send` supervisor PR URL, checks, coverage, or blockers.
