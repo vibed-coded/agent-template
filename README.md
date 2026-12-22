@@ -242,6 +242,32 @@ Use `hc wait --children any` (or `all` when draining completions) to react to
 implementer and reviewer reports without polling. The supervisor owns cleanup
 of its own children; see the lifecycle and inspection instructions below.
 
+#### Explore new tools before adoption
+
+Do not introduce unapproved tools, CLIs, services, or major dependencies as an
+ad-hoc part of unrelated work. An implementer who sees a need should check for
+an existing dedicated exploration issue, or open one (or ask the supervisor to
+open it). Describe the problem, candidate, and trade-offs, including alternatives
+and costs or risks. Opening an issue does not itself approve adoption. Continue
+independent, in-scope work only if it does not depend on the decision.
+
+When the current issue cannot proceed without the tool, stop dependent work,
+comment on that issue with a link to the exploration issue as its blocker, and
+report it to the supervisor. For example:
+
+```bash
+gh issue comment 123 --body 'Blocked on #456: tool exploration must be resolved before implementation can continue.'
+hc send "$HC_SUPERVISOR_ID" 'Issue #123 is blocked on tool exploration #456.'
+```
+
+The supervisor records and tracks this dependency in GitHub, arranges the
+exploration and required approval, and keeps dependent implementation blocked
+until the decision is resolved and approved. If adoption is approved, make it an
+explicit requirement of the appropriate issue; satisfy the usual prerequisite
+merge or agreed-base and ownership rules before resuming. If rejected, replan
+without it. Reviewers flag unapproved additions or additions without an explicit
+issue requirement. These steps do not bypass intake, review, or merge gates.
+
 #### Worked scheduling example: catalog, cart, and checkout
 
 A tracking issue starts with this schedule; each scope is exclusive:
