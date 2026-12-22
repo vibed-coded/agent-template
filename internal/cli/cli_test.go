@@ -1,0 +1,1135 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	scaffold "github.com/vibed-coded/agent-template"
+)
+
+type mockState struct {
+	Terminals []mockTerminal `json:"terminals"`
+	PRs       []mockPR       `json:"prs,omitempty"`
+	GHError   bool           `json:"gh_error,omitempty"`
+}
+
+type mockTerminal struct {
+	Address string            `json:"address"`
+	CWD     string            `json:"cwd"`
+	Parent  string            `json:"parent"`
+	State   string            `json:"state"`
+	Labels  map[string]string `json:"labels,omitempty"`
+}
+
+type mockPR struct {
+	HeadRefName       string `json:"headRefName"`
+	IsCrossRepository bool   `json:"isCrossRepository"`
+	State             string `json:"state"`
+	Number            int    `json:"number"`
+	URL               string `json:"url"`
+}
+
+// TestMockCLIHelper implements mocked `hc` and `gh` binaries using the standard
+// Go os/exec test helper pattern (no embedded Python, zero real terminals/network).
+func TestMockCLIHelper(t *testing.T) {
+	if os.Getenv("GO_WANT_MOCK_CLI") != "1" {
+		return
+	}
+	idx := -1
+	for i, arg := range os.Args {
+		if arg == "--" {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 || idx+1 >= len(os.Args) {
+		os.Exit(2)
+	}
+	tool := os.Args[idx+1]
+	args := os.Args[idx+2:]
+	os.Exit(runMockCLI(tool, args))
+}
+
+func runMockCLI(tool string, args []string) int {
+	dataPath := os.Getenv("MOCK_DATA")
+	logPath := os.Getenv("MOCK_LOG")
+
+	if logPath != "" {
+		entry := append([]string{tool}, args...)
+		line, _ := json.Marshal(entry)
+		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		if err == nil {
+			_, _ = f.Write(append(line, '\n'))
+			_ = f.Close()
+		}
+	}
+
+	var st mockState
+	if raw, err := os.ReadFile(dataPath); err == nil {
+		_ = json.Unmarshal(raw, &st)
+	}
+
+	if tool == "gh" {
+		if st.GHError {
+			return 1
+		}
+		if st.PRs == nil {
+			st.PRs = []mockPR{}
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(st.PRs)
+		return 0
+	}
+
+	if tool != "hc" || len(args) == 0 {
+		return 2
+	}
+
+	switch args[0] {
+	case "templates":
+		fmt.Println("implementer\nreviewer\nsupervisor\nwiki")
+		return 0
+	case "ls":
+		for _, a := range args {
+			if a == "--table" {
+				fmt.Println("ADDRESS\tSTATE\tROLE")
+				for _, term := range st.Terminals {
+					role := term.Labels["role"]
+					if role == "" {
+						role = "-"
+					}
+					fmt.Printf("%s\t%s\t%s\n", term.Address, term.State, role)
+				}
+				return 0
+			}
+		}
+		terms := st.Terminals
+		for i := 0; i < len(args); i++ {
+			if args[i] == "--label" && i+1 < len(args) {
+				k, v, ok := strings.Cut(args[i+1], "=")
+				i++
+				if !ok {
+					continue
+				}
+				var filtered []mockTerminal
+				for _, term := range terms {
+					if term.Labels[k] == v {
+						filtered = append(filtered, term)
+					}
+				}
+				terms = filtered
+			}
+		}
+		// Match real `hc ls`: labels live in `hc get`, not necessarily in `hc ls`.
+		type lsTerm struct {
+			Address string `json:"address"`
+			CWD     string `json:"cwd"`
+			Parent  string `json:"parent"`
+			State   string `json:"state"`
+		}
+		out := make([]lsTerm, 0, len(terms))
+		for _, term := range terms {
+			out = append(out, lsTerm{
+				Address: term.Address,
+				CWD:     term.CWD,
+				Parent:  term.Parent,
+				State:   term.State,
+			})
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"terminals": out})
+		return 0
+	case "get":
+		addr := args[len(args)-1]
+		for _, term := range st.Terminals {
+			if term.Address == addr {
+				if term.Labels == nil {
+					term.Labels = map[string]string{}
+				}
+				_ = json.NewEncoder(os.Stdout).Encode(term)
+				return 0
+			}
+		}
+		return 3
+	case "kill", "rm":
+		if len(args) < 2 {
+			return 2
+		}
+		addr := args[1]
+		found := -1
+		for i, term := range st.Terminals {
+			if term.Address == addr {
+				found = i
+				break
+			}
+		}
+		if found < 0 {
+			return 3
+		}
+		if args[0] == "kill" {
+			st.Terminals[found].State = "finished"
+		} else {
+			st.Terminals = append(st.Terminals[:found], st.Terminals[found+1:]...)
+		}
+		raw, _ := json.Marshal(st)
+		_ = os.WriteFile(dataPath, raw, 0o644)
+		return 0
+	default:
+		return 2
+	}
+}
+
+type testHarness struct {
+	t         *testing.T
+	root      string
+	binDir    string
+	xdgConfig string
+	xdgState  string
+	homeDir   string
+	env       map[string]string
+}
+
+func newHarness(t *testing.T) *testHarness {
+	t.Helper()
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	xdgConfig := filepath.Join(root, "xdg-config")
+	xdgState := filepath.Join(root, "xdg-state")
+	homeDir := filepath.Join(root, "home")
+	for _, d := range []string{binDir, xdgConfig, xdgState, homeDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", d, err)
+		}
+	}
+	return &testHarness{
+		t:         t,
+		root:      root,
+		binDir:    binDir,
+		xdgConfig: xdgConfig,
+		xdgState:  xdgState,
+		homeDir:   homeDir,
+		env: map[string]string{
+			"PATH":            binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+			"HOME":            homeDir,
+			"XDG_CONFIG_HOME": xdgConfig,
+			"XDG_STATE_HOME":  xdgState,
+			"HC_TERMINAL_ID":  "t1",
+		},
+	}
+}
+
+func (h *testHarness) run(cwd string, args ...string) (int, string, string) {
+	h.t.Helper()
+	var stdout, stderr bytes.Buffer
+	app := &App{
+		Stdout: &stdout,
+		Stderr: &stderr,
+		Getenv: func(k string) string { return h.env[k] },
+		Getwd:  func() (string, error) { return cwd, nil },
+		Now:    func() time.Time { return time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC) },
+	}
+	code := app.Run(args)
+	return code, stdout.String(), stderr.String()
+}
+
+func (h *testHarness) git(dir string, args ...string) string {
+	h.t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + h.homeDir,
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_AUTHOR_NAME=Test User",
+		"GIT_AUTHOR_EMAIL=test@example.invalid",
+		"GIT_COMMITTER_NAME=Test User",
+		"GIT_COMMITTER_EMAIL=test@example.invalid",
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		h.t.Fatalf("git %v in %s failed: %v\n%s", args, dir, err, string(out))
+	}
+	return string(out)
+}
+
+func (h *testHarness) createBareRepo(name string) string {
+	h.t.Helper()
+	bare := filepath.Join(h.root, name)
+	seed := filepath.Join(h.root, name+"-seed")
+	if err := os.MkdirAll(seed, 0o755); err != nil {
+		h.t.Fatalf("mkdir seed: %v", err)
+	}
+	h.git(h.root, "init", "--bare", "-b", "main", bare)
+	h.git(seed, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(seed, "README.md"), []byte("# "+name+"\n"), 0o644); err != nil {
+		h.t.Fatalf("write seed README: %v", err)
+	}
+	h.git(seed, "add", "README.md")
+	h.git(seed, "commit", "-m", "initial commit")
+	h.git(seed, "remote", "add", "origin", bare)
+	h.git(seed, "push", "-u", "origin", "main")
+	h.git(bare, "symbolic-ref", "HEAD", "refs/heads/main")
+	return bare
+}
+
+func (h *testHarness) installMockHCAndGH(mockDataPath, mockLogPath string) {
+	h.t.Helper()
+	testBin, err := os.Executable()
+	if err != nil {
+		h.t.Fatalf("os.Executable: %v", err)
+	}
+	for _, name := range []string{"hc", "gh"} {
+		dest := filepath.Join(h.binDir, name)
+		wrapper := fmt.Sprintf("#!/bin/sh\nGO_WANT_MOCK_CLI=1 exec %q -test.run=^TestMockCLIHelper$ -- %s \"$@\"\n", testBin, name)
+		if err := os.WriteFile(dest, []byte(wrapper), 0o755); err != nil {
+			h.t.Fatalf("write wrapper %s: %v", dest, err)
+		}
+	}
+	h.t.Setenv("MOCK_DATA", mockDataPath)
+	h.t.Setenv("MOCK_LOG", mockLogPath)
+}
+
+func (h *testHarness) saveMock(path string, st mockState) {
+	h.t.Helper()
+	raw, err := json.Marshal(st)
+	if err != nil {
+		h.t.Fatalf("marshal mock state: %v", err)
+	}
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		h.t.Fatalf("write mock state: %v", err)
+	}
+}
+
+func readJSON[T any](t *testing.T, raw string) T {
+	t.Helper()
+	var out T
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		t.Fatalf("invalid JSON output: %v\nraw:\n%s", err, raw)
+	}
+	return out
+}
+
+func readCalls(t *testing.T, logPath string) [][]string {
+	t.Helper()
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		t.Fatalf("read mock log: %v", err)
+	}
+	var calls [][]string
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if line == "" {
+			continue
+		}
+		var row []string
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			t.Fatalf("decode call line %q: %v", line, err)
+		}
+		calls = append(calls, row)
+	}
+	return calls
+}
+
+func mutationCalls(t *testing.T, logPath string) [][]string {
+	t.Helper()
+	var out [][]string
+	for _, call := range readCalls(t, logPath) {
+		if len(call) >= 2 && call[0] == "hc" && (call[1] == "kill" || call[1] == "rm") {
+			out = append(out, call)
+		}
+	}
+	return out
+}
+
+func TestEmbeddedAssetsMatchCanonicalRootFiles(t *testing.T) {
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatalf("abs repo root: %v", err)
+	}
+	all := append(append([]scaffold.FileSpec{}, scaffold.ProjectFiles...), scaffold.HerdrTemplates...)
+	for _, spec := range all {
+		embedded, err := fs.ReadFile(scaffold.Assets, spec.Path)
+		if err != nil {
+			t.Fatalf("read embedded %s: %v", spec.Path, err)
+		}
+		disk, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(spec.Path)))
+		if err != nil {
+			t.Fatalf("read disk %s: %v", spec.Path, err)
+		}
+		if !bytes.Equal(embedded, disk) {
+			t.Errorf("embedded asset %s does not match canonical file on disk", spec.Path)
+		}
+	}
+}
+
+func TestTopLevelUsageAndVersion(t *testing.T) {
+	h := newHarness(t)
+	if code, _, _ := h.run(h.root); code != 2 {
+		t.Fatalf("expected exit 2 on empty args, got %d", code)
+	}
+	if code, out, _ := h.run(h.root, "--help"); code != 0 || !strings.Contains(out, "Usage: agent-template") {
+		t.Fatalf("expected usage on --help, got code=%d out=%s", code, out)
+	}
+	if code, out, _ := h.run(h.root, "version"); code != 0 || !strings.Contains(out, "agent-template ") {
+		t.Fatalf("expected version string, got code=%d out=%s", code, out)
+	}
+	if code, _, errOut := h.run(h.root, "nonexistent"); code != 2 || !strings.Contains(errOut, "unknown command") {
+		t.Fatalf("expected unknown command exit 2, got code=%d err=%s", code, errOut)
+	}
+}
+
+func TestInitDryRunMakesNoMutations(t *testing.T) {
+	h := newHarness(t)
+	repo := h.createBareRepo("demo.git")
+	target := filepath.Join(h.root, "dry-workspace")
+
+	// Human dry-run
+	code, out, errOut := h.run(h.root, "init", repo, target, "--dry-run")
+	if code != 0 || !strings.Contains(out, "DRY RUN") || !strings.Contains(out, "Herdr templates were NOT modified") {
+		t.Fatalf("human init --dry-run unexpected (%d): %s %s", code, out, errOut)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("human dry-run must not create target directory %s", target)
+	}
+
+	// JSON dry-run
+	code, out, errOut = h.run(h.root, "init", repo, target, "--dry-run", "--json")
+	if code != 0 {
+		t.Fatalf("init --dry-run --json failed (%d): %s %s", code, out, errOut)
+	}
+	res := readJSON[initResult](t, out)
+	if !res.OK || !res.DryRun || res.HerdrTemplatesTouched {
+		t.Fatalf("unexpected dry-run envelope: %+v", res)
+	}
+	if res.Wiki.Status != "planned_if_available" {
+		t.Fatalf("expected planned_if_available wiki status, got %q", res.Wiki.Status)
+	}
+	for _, f := range res.Files {
+		if f.Status != "would_create" {
+			t.Fatalf("expected would_create for %s, got %s", f.Path, f.Status)
+		}
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("dry-run must not create target directory %s", target)
+	}
+	if _, err := os.Stat(filepath.Join(h.xdgConfig, "herdr-core")); !os.IsNotExist(err) {
+		t.Fatalf("init --dry-run must not touch XDG_CONFIG_HOME/herdr-core")
+	}
+}
+
+func TestInitIdempotenceNoOverwriteAndBackfill(t *testing.T) {
+	h := newHarness(t)
+	repo := h.createBareRepo("app.git")
+	target := filepath.Join(h.root, "app-work")
+
+	// 1. Fresh init
+	code, out, errOut := h.run(h.root, "init", repo, target, "--json")
+	if code != 0 {
+		t.Fatalf("first init failed (%d): %s %s", code, out, errOut)
+	}
+	first := readJSON[initResult](t, out)
+	if !first.OK || first.DryRun || !first.Main.Detached || !first.Main.Clean {
+		t.Fatalf("unexpected first init result: %+v", first)
+	}
+	if first.Wiki.Status != "skipped_unavailable" {
+		t.Fatalf("expected skipped_unavailable wiki, got %q", first.Wiki.Status)
+	}
+	if first.HerdrTemplatesTouched {
+		t.Fatalf("init must never touch Herdr templates")
+	}
+	if _, err := os.Stat(filepath.Join(h.xdgConfig, "herdr-core")); !os.IsNotExist(err) {
+		t.Fatalf("init created herdr-core directory unexpectedly")
+	}
+	if _, err := os.Stat(first.ManifestPath); err != nil {
+		t.Fatalf("expected manifest at %s: %v", first.ManifestPath, err)
+	}
+
+	// 2. Second init is completely idempotent
+	code, out, errOut = h.run(h.root, "init", repo, target, "--json")
+	if code != 0 {
+		t.Fatalf("second init failed (%d): %s %s", code, out, errOut)
+	}
+	second := readJSON[initResult](t, out)
+	if len(second.Conflicts) != 0 {
+		t.Fatalf("expected zero conflicts on idempotent re-init, got %v", second.Conflicts)
+	}
+	for _, f := range second.Files {
+		if f.Status != "unchanged" {
+			t.Fatalf("expected unchanged for %s, got %s", f.Path, f.Status)
+		}
+	}
+
+	// 3. Local edit preserved and reported as conflict; missing file backfilled
+	agentsPath := filepath.Join(target, "AGENTS.md")
+	helperPath := filepath.Join(target, "scripts", "wt-terminals.py")
+	covPath := filepath.Join(target, "docs", "COVERAGE.md")
+	if err := os.WriteFile(agentsPath, []byte("# local agents\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(helperPath, []byte("# local helper\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(covPath); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, errOut = h.run(h.root, "init", repo, target, "--json")
+	if code != 0 {
+		t.Fatalf("third init failed (%d): %s %s", code, out, errOut)
+	}
+	third := readJSON[initResult](t, out)
+	if len(third.Conflicts) != 2 {
+		t.Fatalf("expected 2 conflicts, got %v", third.Conflicts)
+	}
+	statusByPath := map[string]string{}
+	for _, f := range third.Files {
+		statusByPath[f.Path] = f.Status
+	}
+	if statusByPath["AGENTS.md"] != "conflict" || statusByPath["scripts/wt-terminals.py"] != "conflict" {
+		t.Fatalf("expected conflict statuses, got %+v", statusByPath)
+	}
+	if statusByPath["docs/COVERAGE.md"] != "created" {
+		t.Fatalf("expected docs/COVERAGE.md backfilled as created, got %s", statusByPath["docs/COVERAGE.md"])
+	}
+	if b, _ := os.ReadFile(agentsPath); string(b) != "# local agents\n" {
+		t.Fatalf("AGENTS.md local edit was overwritten")
+	}
+	if b, _ := os.ReadFile(helperPath); string(b) != "# local helper\n" {
+		t.Fatalf("wt-terminals.py local edit was overwritten")
+	}
+
+	// Human output reports conflict explicitly too.
+	code, out, errOut = h.run(h.root, "init", repo, target)
+	if code != 0 || !strings.Contains(out, "CONFLICT (kept local): AGENTS.md") {
+		t.Fatalf("expected human conflict notice, got code=%d out=%s err=%s", code, out, errOut)
+	}
+
+	// 4. Doctor detects managed drift from preserved manifest hashes
+	mockData := filepath.Join(h.root, "mock.json")
+	mockLog := filepath.Join(h.root, "mock.log")
+	h.installMockHCAndGH(mockData, mockLog)
+	code, out, errOut = h.run(target, "doctor", "--json")
+	if code != 0 {
+		t.Fatalf("doctor failed (%d): %s %s", code, out, errOut)
+	}
+	doc := readJSON[doctorResult](t, out)
+	foundDrift := false
+	for _, c := range doc.Checks {
+		if c.Name == "workspace:manifest" && c.Status == "warn" && strings.Contains(c.Detail, "AGENTS.md") {
+			foundDrift = true
+		}
+	}
+	if !foundDrift {
+		t.Fatalf("expected doctor manifest drift warning for AGENTS.md, got %+v", doc.Checks)
+	}
+}
+
+func TestInitWikiOptionalAndNoWikiFlag(t *testing.T) {
+	h := newHarness(t)
+	repo := h.createBareRepo("service.git")
+	_ = h.createBareRepo("service.wiki.git")
+
+	// With --no-wiki, skip cloning wiki even though it exists.
+	targetNoWiki := filepath.Join(h.root, "service-no-wiki")
+	code, out, errOut := h.run(h.root, "init", repo, targetNoWiki, "--no-wiki", "--json")
+	if code != 0 {
+		t.Fatalf("init --no-wiki failed (%d): %s %s", code, out, errOut)
+	}
+	resNoWiki := readJSON[initResult](t, out)
+	if resNoWiki.Wiki.Status != "skipped_by_flag" {
+		t.Fatalf("expected skipped_by_flag, got %q", resNoWiki.Wiki.Status)
+	}
+	if _, err := os.Stat(filepath.Join(targetNoWiki, "wiki")); !os.IsNotExist(err) {
+		t.Fatalf("wiki/ should not exist when --no-wiki is passed")
+	}
+
+	// Without --no-wiki, clone wiki/ and keep it on re-init.
+	targetWithWiki := filepath.Join(h.root, "service-with-wiki")
+	code, out, errOut = h.run(h.root, "init", repo, targetWithWiki, "--json")
+	if code != 0 {
+		t.Fatalf("init with wiki failed (%d): %s %s", code, out, errOut)
+	}
+	resWithWiki := readJSON[initResult](t, out)
+	if resWithWiki.Wiki.Status != "cloned" {
+		t.Fatalf("expected wiki cloned, got %q", resWithWiki.Wiki.Status)
+	}
+	if _, err := os.Stat(filepath.Join(targetWithWiki, "wiki", ".git")); err != nil {
+		t.Fatalf("expected wiki/.git to exist: %v", err)
+	}
+	code, out, errOut = h.run(h.root, "init", repo, targetWithWiki, "--json")
+	if code != 0 {
+		t.Fatalf("re-init with wiki failed (%d): %s %s", code, out, errOut)
+	}
+	if got := readJSON[initResult](t, out).Wiki.Status; got != "exists" {
+		t.Fatalf("expected wiki exists on re-init, got %q", got)
+	}
+}
+
+func TestInitDualUseAndOriginMismatchErrors(t *testing.T) {
+	h := newHarness(t)
+	repoA := h.createBareRepo("alpha.git")
+	repoB := h.createBareRepo("beta.git")
+
+	// Refuse initializing inside an existing git working tree.
+	existingClone := filepath.Join(h.root, "alpha-clone")
+	h.git(h.root, "clone", repoA, existingClone)
+	code, out, errOut := h.run(existingClone, "init", repoA, "--json")
+	if code == 0 {
+		t.Fatalf("expected init inside git clone to fail")
+	}
+	e := readJSON[errorEnvelope](t, out)
+	if e.OK || !strings.Contains(e.Error, "existing git repository") || !strings.Contains(e.Error, "workspace root") {
+		t.Fatalf("expected actionable dual-use error, got %+v (stderr: %s)", e, errOut)
+	}
+
+	// Refuse initializing a nested non-existent subdir inside an existing git repo too.
+	code, out, _ = h.run(h.root, "init", repoA, filepath.Join(existingClone, "nested-ws"), "--json")
+	if code == 0 || !strings.Contains(out, "existing git repository") {
+		t.Fatalf("expected nested dir inside git repo to be refused, got code=%d out=%s", code, out)
+	}
+
+	// Refuse re-init with mismatched origin URL.
+	ws := filepath.Join(h.root, "alpha-work")
+	if code, _, errOut := h.run(h.root, "init", repoA, ws); code != 0 {
+		t.Fatalf("init alpha failed: %s", errOut)
+	}
+	code, out, _ = h.run(h.root, "init", repoB, ws, "--json")
+	if code == 0 {
+		t.Fatalf("expected mismatched origin init to fail")
+	}
+	e = readJSON[errorEnvelope](t, out)
+	if !strings.Contains(e.Error, "does not match requested repo") {
+		t.Fatalf("expected origin mismatch error, got %+v", e)
+	}
+}
+
+func TestHCInstallExplicitConflictForceAndSymlinkSafety(t *testing.T) {
+	h := newHarness(t)
+	tplDir := filepath.Join(h.xdgConfig, "herdr-core", "templates")
+
+	// Dry run creates nothing.
+	code, out, errOut := h.run(h.root, "hc", "install", "--dry-run", "--json")
+	if code != 0 {
+		t.Fatalf("hc install --dry-run failed: %s %s", out, errOut)
+	}
+	if _, err := os.Stat(tplDir); !os.IsNotExist(err) {
+		t.Fatalf("dry-run must not create template dir")
+	}
+
+	// First explicit install creates regular files + state manifest.
+	code, out, errOut = h.run(h.root, "hc", "install", "--json")
+	if code != 0 {
+		t.Fatalf("hc install failed: %s %s", out, errOut)
+	}
+	inst := readJSON[hcInstallResult](t, out)
+	if !inst.OK || inst.ConfigDir != tplDir || len(inst.Files) != len(scaffold.HerdrTemplates) {
+		t.Fatalf("unexpected hc install result: %+v", inst)
+	}
+	if inst.StateManifestPath == "" {
+		t.Fatalf("expected state manifest path under XDG_STATE_HOME")
+	}
+	if _, err := os.Stat(inst.StateManifestPath); err != nil {
+		t.Fatalf("expected state manifest file: %v", err)
+	}
+
+	// Second install is unchanged (human mode includes role-activation note).
+	code, out, errOut = h.run(h.root, "hc", "install")
+	if code != 0 || !strings.Contains(out, "Installing templates does not activate a role") {
+		t.Fatalf("second hc install human mode failed (%d): %s %s", code, out, errOut)
+	}
+
+	// Modify one template and symlink another; install without --force must refuse.
+	supPath := filepath.Join(tplDir, "supervisor.md")
+	if err := os.WriteFile(supPath, []byte("custom supervisor\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	extTarget := filepath.Join(h.root, "external-reviewer.md")
+	if err := os.WriteFile(extTarget, []byte("keep external untouched\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	revPath := filepath.Join(tplDir, "reviewer.md")
+	if err := os.Remove(revPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(extTarget, revPath); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, _ = h.run(h.root, "hc", "install", "--json")
+	if code == 0 {
+		t.Fatalf("expected hc install to refuse overwriting local edit and symlink")
+	}
+	conflictRes := readJSON[hcInstallResult](t, out)
+	if conflictRes.OK || len(conflictRes.Conflicts) != 2 {
+		t.Fatalf("expected 2 conflicts, got %+v", conflictRes)
+	}
+	if b, _ := os.ReadFile(supPath); string(b) != "custom supervisor\n" {
+		t.Fatalf("local supervisor.md was overwritten without --force")
+	}
+
+	// With --force, replaces both and leaves external symlink target untouched.
+	code, out, errOut = h.run(h.root, "hc", "install", "--force", "--json")
+	if code != 0 {
+		t.Fatalf("hc install --force failed: %s %s", out, errOut)
+	}
+	if info, err := os.Lstat(revPath); err != nil || info.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("expected reviewer.md to become a regular file after --force")
+	}
+	if b, _ := os.ReadFile(extTarget); string(b) != "keep external untouched\n" {
+		t.Fatalf("symlink target file must never be mutated by hc install --force")
+	}
+
+	// Explicit --config-dir isolation must not write state manifest.
+	customDir := filepath.Join(h.root, "isolated-tpls")
+	h.env["XDG_STATE_HOME"] = ""
+	code, out, errOut = h.run(h.root, "hc", "install", "--config-dir", customDir, "--json")
+	if code != 0 {
+		t.Fatalf("hc install --config-dir failed: %s %s", out, errOut)
+	}
+	if res := readJSON[hcInstallResult](t, out); res.StateManifestPath != "" {
+		t.Fatalf("expected no state manifest when config-dir is isolated without XDG_STATE_HOME")
+	}
+}
+
+func TestDoctorMissingToolsAndDirtyOrAttachedMain(t *testing.T) {
+	// Missing git/hc/gh on PATH.
+	hMissing := newHarness(t)
+	emptyBin := filepath.Join(hMissing.root, "empty-bin")
+	if err := os.MkdirAll(emptyBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hMissing.env["PATH"] = emptyBin
+
+	code, out, _ := hMissing.run(hMissing.root, "doctor", "--json")
+	if code == 0 {
+		t.Fatalf("expected doctor to fail when git/hc/gh missing")
+	}
+	doc := readJSON[doctorResult](t, out)
+	missing := map[string]bool{}
+	for _, c := range doc.Checks {
+		if c.Status == "fail" {
+			missing[c.Name] = true
+		}
+	}
+	for _, req := range []string{"tool:git", "tool:hc", "tool:gh"} {
+		if !missing[req] {
+			t.Errorf("expected doctor fail for %s, got %+v", req, doc.Checks)
+		}
+	}
+	if code, out, _ := hMissing.run(hMissing.root, "init", "https://example.invalid/r.git", filepath.Join(hMissing.root, "x"), "--json"); code == 0 || !strings.Contains(out, "git not found") {
+		t.Fatalf("expected actionable missing git error from init, got code=%d out=%s", code, out)
+	}
+
+	// Dirty / attached main/ detected by doctor and wt new.
+	h := newHarness(t)
+	mockData := filepath.Join(h.root, "mock.json")
+	mockLog := filepath.Join(h.root, "mock.log")
+	h.installMockHCAndGH(mockData, mockLog)
+	repo := h.createBareRepo("maincheck.git")
+	ws := filepath.Join(h.root, "ws")
+	if code, _, errOut := h.run(h.root, "init", repo, ws); code != 0 {
+		t.Fatalf("init failed: %s", errOut)
+	}
+
+	// Human doctor works from outside via --dir.
+	if code, out, errOut := h.run(h.root, "doctor", "--dir", ws); code != 0 || !strings.Contains(out, "workspace:main") {
+		t.Fatalf("expected human doctor --dir pass, got code=%d out=%s err=%s", code, out, errOut)
+	}
+
+	mainDir := filepath.Join(ws, "main")
+	// Attach branch
+	h.git(mainDir, "checkout", "-b", "accidental-branch")
+	code, out, _ = h.run(ws, "doctor", "--json")
+	if code == 0 || !strings.Contains(out, "checkout --detach") {
+		t.Fatalf("expected doctor failure with detach hint, got code=%d out=%s", code, out)
+	}
+	if code, out, _ = h.run(ws, "wt", "new", "--json", "feat", "1", "test"); code == 0 || !strings.Contains(out, "checkout --detach") {
+		t.Fatalf("expected wt new to fail on attached branch, got code=%d out=%s", code, out)
+	}
+
+	// Detach then dirty main/
+	h.git(mainDir, "checkout", "--detach")
+	if err := os.WriteFile(filepath.Join(mainDir, "dirty.txt"), []byte("oops"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ = h.run(ws, "doctor", "--json")
+	if code == 0 || !strings.Contains(out, "uncommitted changes") {
+		t.Fatalf("expected doctor failure on dirty main/, got code=%d out=%s", code, out)
+	}
+}
+
+func TestWorktreeLifecycleStatusAndScriptCompatibility(t *testing.T) {
+	h := newHarness(t)
+	mockData := filepath.Join(h.root, "mock.json")
+	mockLog := filepath.Join(h.root, "mock.log")
+	h.installMockHCAndGH(mockData, mockLog)
+	repo := h.createBareRepo("lifecycle.git")
+	ws := filepath.Join(h.root, "ws")
+
+	if code, _, errOut := h.run(h.root, "init", repo, ws); code != 0 {
+		t.Fatalf("init failed: %s", errOut)
+	}
+
+	// Pre-existing workspace scripts work directly.
+	checkScript := exec.Command("bash", filepath.Join(ws, "scripts", "check-main-clean.sh"), ws)
+	if out, err := checkScript.CombinedOutput(); err != nil {
+		t.Fatalf("scripts/check-main-clean.sh failed: %v\n%s", err, out)
+	}
+
+	// Create worktree via CLI (delegates to scripts/wt-new.sh).
+	code, out, errOut := h.run(ws, "wt", "new", "--json", "feat", "42", "demo")
+	if code != 0 {
+		t.Fatalf("wt new failed (%d): %s %s", code, out, errOut)
+	}
+	created := readJSON[wtNewResult](t, out)
+	if !created.OK || created.Branch != "feat/42-demo" || created.WorktreeName != "feat-42-demo" {
+		t.Fatalf("unexpected wt new result: %+v", created)
+	}
+
+	// List worktrees via CLI (JSON + human).
+	code, out, errOut = h.run(ws, "wt", "list", "--json")
+	if code != 0 {
+		t.Fatalf("wt list failed (%d): %s %s", code, out, errOut)
+	}
+	list := readJSON[wtListResult](t, out)
+	if len(list.Worktrees) != 2 {
+		t.Fatalf("expected 2 worktrees (main + feat-42-demo), got %+v", list.Worktrees)
+	}
+	if code, out, _ := h.run(ws, "wt", "list"); code != 0 || !strings.Contains(out, "[feat/42-demo]") {
+		t.Fatalf("expected human wt list output, got code=%d out=%s", code, out)
+	}
+
+	// Resolve symlinks to match pwd -P inside wt-clean.sh.
+	wtPath := created.Path
+	if resolved, err := filepath.EvalSymlinks(wtPath); err == nil {
+		wtPath = resolved
+	}
+
+	// Ambiguous terminal ownership fails closed before any mutation.
+	h.saveMock(mockData, mockState{
+		Terminals: []mockTerminal{
+			{Address: "t2", CWD: wtPath, Parent: "t1", State: "live", Labels: map[string]string{"owner": "t1", "issue": "42", "role": "implementer"}},
+			{Address: "t3", CWD: wtPath, Parent: "t1", State: "live", Labels: map[string]string{"issue": "42", "role": "reviewer"}},
+		},
+	})
+	code, out, _ = h.run(ws, "wt", "clean", "--terminals-only", "--json", "feat-42-demo")
+	if code == 0 || !strings.Contains(out, "ambiguous") {
+		t.Fatalf("expected ambiguous ownership rejection, got code=%d out=%s", code, out)
+	}
+	if muts := mutationCalls(t, mockLog); len(muts) != 0 {
+		t.Fatalf("ambiguous ownership must not mutate terminals, saw %v", muts)
+	}
+
+	// Seed clean ownership: t2 owned by t1, t3 owned by another supervisor t9.
+	h.saveMock(mockData, mockState{
+		Terminals: []mockTerminal{
+			{Address: "t2", CWD: wtPath, Parent: "t1", State: "live", Labels: map[string]string{"owner": "t1", "issue": "42", "role": "implementer"}},
+			{Address: "t3", CWD: wtPath, Parent: "t9", State: "live", Labels: map[string]string{"owner": "t9", "issue": "42", "role": "reviewer"}},
+		},
+		PRs: []mockPR{
+			{HeadRefName: "feat/42-demo", IsCrossRepository: false, State: "MERGED", Number: 7, URL: "https://example.invalid/7"},
+		},
+	})
+
+	// status --json and human mode include main, worktrees, and hc terminals.
+	code, out, errOut = h.run(ws, "status", "--json")
+	if code != 0 {
+		t.Fatalf("status --json failed (%d): %s %s", code, out, errOut)
+	}
+	st := readJSON[statusResult](t, out)
+	if !st.OK || !st.HC.Available || len(st.Worktrees) != 2 {
+		t.Fatalf("unexpected status result: %+v", st)
+	}
+	if code, out, _ := h.run(ws, "status"); code != 0 || !strings.Contains(out, "--- hc terminals ---") {
+		t.Fatalf("expected human status output, got code=%d out=%s", code, out)
+	}
+
+	// wt clean --stale --json discovers only t2, makes no mutations.
+	code, out, errOut = h.run(ws, "wt", "clean", "--stale", "--json", "feat-42-demo")
+	if code != 0 {
+		t.Fatalf("wt clean --stale failed (%d): %s %s", code, out, errOut)
+	}
+	staleRes := readJSON[wtCleanResult](t, out)
+	if len(staleRes.Stale) != 1 || staleRes.Stale[0].Address != "t2" {
+		t.Fatalf("expected only t2 stale candidate, got %+v", staleRes.Stale)
+	}
+
+	// Path traversal fails closed.
+	code, out, _ = h.run(ws, "wt", "clean", "--json", "../main", "t2")
+	if code == 0 || !strings.Contains(out, "expected a worktree name") {
+		t.Fatalf("expected path traversal rejection, got code=%d out=%s", code, out)
+	}
+
+	// Dirty worktree fails closed before any kill/rm.
+	dirtyFile := filepath.Join(created.Path, "untracked.txt")
+	if err := os.WriteFile(dirtyFile, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ = h.run(ws, "wt", "clean", "--json", "feat-42-demo")
+	if code == 0 || !strings.Contains(out, "uncommitted or untracked") {
+		t.Fatalf("expected dirty worktree rejection, got code=%d out=%s", code, out)
+	}
+	if muts := mutationCalls(t, mockLog); len(muts) != 0 {
+		t.Fatalf("dirty worktree must not mutate terminals, saw %v", muts)
+	}
+	if err := os.Remove(dirtyFile); err != nil {
+		t.Fatal(err)
+	}
+
+	// Clean worktree retires t2 (not t9-owned t3) and removes worktree.
+	code, out, errOut = h.run(ws, "wt", "clean", "--json", "feat-42-demo")
+	if code != 0 {
+		t.Fatalf("wt clean failed (%d): %s %s", code, out, errOut)
+	}
+	if _, err := os.Stat(created.Path); !os.IsNotExist(err) {
+		t.Fatalf("expected worktree %s to be removed", created.Path)
+	}
+	muts := mutationCalls(t, mockLog)
+	if len(muts) != 2 || muts[0][2] != "t2" || muts[1][2] != "t2" {
+		t.Fatalf("expected kill/rm only for t2, got %v", muts)
+	}
+
+	// Symlinked worktree path is never followed.
+	symWT := filepath.Join(ws, "worktrees", "feat-43-sym")
+	if err := os.Symlink(filepath.Join(ws, "main"), symWT); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ = h.run(ws, "wt", "clean", "--terminals-only", "--json", "feat-43-sym")
+	if code == 0 || !strings.Contains(out, "symlink") {
+		t.Fatalf("expected symlink rejection, got code=%d out=%s", code, out)
+	}
+
+	// Removing manifest still works cleanly in doctor (no migration required).
+	if err := os.Remove(filepath.Join(ws, ".agent-template", "manifest.json")); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = h.run(ws, "doctor", "--json")
+	if code != 0 {
+		t.Fatalf("doctor without manifest failed (%d): %s %s", code, out, errOut)
+	}
+	if !strings.Contains(out, "no migration required") {
+		t.Fatalf("expected no-migration info message, got %s", out)
+	}
+}
+
+func TestWTCleanExplicitNamesWithoutPythonAndMissingHelperError(t *testing.T) {
+	h := newHarness(t)
+	mockData := filepath.Join(h.root, "mock.json")
+	mockLog := filepath.Join(h.root, "mock.log")
+	h.installMockHCAndGH(mockData, mockLog)
+	repo := h.createBareRepo("nopy.git")
+	ws := filepath.Join(h.root, "ws")
+	if code, _, errOut := h.run(h.root, "init", repo, ws); code != 0 {
+		t.Fatalf("init failed: %s", errOut)
+	}
+	if code, _, errOut := h.run(ws, "wt", "new", "feat", "9", "nopy"); code != 0 {
+		t.Fatalf("wt new failed: %s", errOut)
+	}
+	wtPath := filepath.Join(ws, "worktrees", "feat-9-nopy")
+	h.saveMock(mockData, mockState{
+		Terminals: []mockTerminal{
+			{Address: "t5", CWD: wtPath, Parent: "t1", State: "live"},
+		},
+	})
+
+	// Remove helper: discovery must fail with actionable message.
+	if err := os.Remove(filepath.Join(ws, "scripts", "wt-terminals.py")); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := h.run(ws, "wt", "clean", "--json", "feat-9-nopy")
+	if code == 0 || !strings.Contains(out, "wt-terminals.py") {
+		t.Fatalf("expected actionable missing wt-terminals.py error, got code=%d out=%s", code, out)
+	}
+
+	// Also prove explicit-name cleanup succeeds even with a PATH containing only git, bash, and mock hc (no python3).
+	noPyBin := filepath.Join(h.root, "nopy-bin")
+	if err := os.MkdirAll(noPyBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"git", "bash", "dirname", "pwd"} {
+		if p, err := exec.LookPath(tool); err == nil {
+			_ = os.Symlink(p, filepath.Join(noPyBin, tool))
+		}
+	}
+	_ = os.Symlink(filepath.Join(h.binDir, "hc"), filepath.Join(noPyBin, "hc"))
+	h.env["PATH"] = noPyBin
+	h.env["HC_TERMINAL_ID"] = ""
+
+	code, out, errOut := h.run(ws, "wt", "clean", "--json", "feat-9-nopy", "t5")
+	if code != 0 {
+		t.Fatalf("explicit wt clean without python3 failed (%d): %s %s", code, out, errOut)
+	}
+	if _, err := os.Stat(wtPath); !os.IsNotExist(err) {
+		t.Fatalf("expected worktree %s removed", wtPath)
+	}
+	if muts := mutationCalls(t, mockLog); len(muts) != 2 || muts[0][2] != "t5" || muts[1][2] != "t5" {
+		t.Fatalf("expected kill/rm for explicit t5, got %v", muts)
+	}
+}
+
+func TestFlagParsingAndSubcommandValidation(t *testing.T) {
+	// parseArgs edge cases
+	flags, pos, err := parseArgs([]string{"--json=true", "--dry-run=false", "--dir=/tmp/x", "--", "--not-a-flag"}, []flagDef{
+		{name: "json"},
+		{name: "dry-run"},
+		{name: "dir", takesValue: true},
+	})
+	if err != nil {
+		t.Fatalf("unexpected parseArgs error: %v", err)
+	}
+	if !boolFlag(flags, "json") || boolFlag(flags, "dry-run") || flags["dir"] != "/tmp/x" || len(pos) != 1 || pos[0] != "--not-a-flag" {
+		t.Fatalf("unexpected parseArgs result: flags=%v pos=%v", flags, pos)
+	}
+	for _, bad := range [][]string{
+		{"--json=maybe"},
+		{"--dir"},
+		{"--unknown"},
+		{"-x"},
+	} {
+		if _, _, err := parseArgs(bad, []flagDef{{name: "json"}, {name: "dir", takesValue: true}}); err == nil {
+			t.Errorf("expected parseArgs error for %v", bad)
+		}
+	}
+
+	h := newHarness(t)
+	if app := DefaultApp(); app.Stdout == nil || app.Stderr == nil || app.Getenv == nil || app.Getwd == nil || app.Now == nil {
+		t.Fatal("DefaultApp returned nil dependency")
+	}
+
+	// Subcommand help and invalid usage paths
+	for _, tc := range []struct {
+		args []string
+		code int
+	}{
+		{[]string{"init", "--help"}, 0},
+		{[]string{"init"}, 1},
+		{[]string{"hc"}, 2},
+		{[]string{"hc", "--help"}, 0},
+		{[]string{"hc", "bogus"}, 1},
+		{[]string{"hc", "install", "extra"}, 1},
+		{[]string{"wt"}, 2},
+		{[]string{"wt", "--help"}, 0},
+		{[]string{"wt", "bogus"}, 1},
+		{[]string{"wt", "list", "extra"}, 1},
+		{[]string{"wt", "new", "feat"}, 1},
+		{[]string{"wt", "clean"}, 1},
+		{[]string{"wt", "clean", "--terminals-only", "--stale", "feat-1-a"}, 1},
+		{[]string{"wt", "clean", "--stale", "feat-1-a", "t2"}, 1},
+		{[]string{"doctor", "--help"}, 0},
+		{[]string{"doctor", "extra"}, 1},
+		{[]string{"status", "--help"}, 0},
+		{[]string{"status", "extra"}, 1},
+	} {
+		if code, _, _ := h.run(h.root, tc.args...); code != tc.code {
+			t.Errorf("args %v: expected exit %d, got %d", tc.args, tc.code, code)
+		}
+	}
+}
+
+func TestEdgeCasesSymlinkDestNonWorkspaceAndHCUnavailable(t *testing.T) {
+	h := newHarness(t)
+	repo := h.createBareRepo("edges.git")
+
+	// Refuse symlink at a scaffold file destination.
+	wsSym := filepath.Join(h.root, "ws-sym")
+	if err := os.MkdirAll(wsSym, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(h.root, "nowhere"), filepath.Join(wsSym, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := h.run(h.root, "init", repo, wsSym, "--json"); code == 0 || !strings.Contains(out, "not a regular file") {
+		t.Fatalf("expected symlink scaffold file rejection, got code=%d out=%s", code, out)
+	}
+
+	// Refuse non-git main/ directory.
+	wsBadMain := filepath.Join(h.root, "ws-bad-main")
+	if err := os.MkdirAll(filepath.Join(wsBadMain, "main"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := h.run(h.root, "init", repo, wsBadMain, "--json"); code == 0 || !strings.Contains(out, "not a git clone") {
+		t.Fatalf("expected non-git main/ rejection, got code=%d out=%s", code, out)
+	}
+
+	// Normal init then test doctor with corrupt manifest, missing managed file, non-workspace dir, and status without hc.
+	ws := filepath.Join(h.root, "ws-ok")
+	if code, _, errOut := h.run(h.root, "init", repo, ws); code != 0 {
+		t.Fatalf("init failed: %s", errOut)
+	}
+
+	// Dirty main/ refused on re-init.
+	if err := os.WriteFile(filepath.Join(ws, "main", "dirty"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := h.run(h.root, "init", repo, ws, "--json"); code == 0 || !strings.Contains(out, "uncommitted changes") {
+		t.Fatalf("expected dirty main/ rejection on re-init, got code=%d out=%s", code, out)
+	}
+	if err := os.Remove(filepath.Join(ws, "main", "dirty")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Status when hc is absent from PATH degrades gracefully.
+	onlyGitBin := filepath.Join(h.root, "only-git-bin")
+	if err := os.MkdirAll(onlyGitBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if gitPath, err := exec.LookPath("git"); err == nil {
+		_ = os.Symlink(gitPath, filepath.Join(onlyGitBin, "git"))
+	}
+	origPath := h.env["PATH"]
+	h.env["PATH"] = onlyGitBin
+	code, out, errOut := h.run(ws, "status", "--json")
+	if code != 0 {
+		t.Fatalf("status without hc failed (%d): %s %s", code, out, errOut)
+	}
+	st := readJSON[statusResult](t, out)
+	if !st.OK || st.HC.Available || st.HC.Note != "(hc not on PATH)" {
+		t.Fatalf("unexpected status without hc: %+v", st)
+	}
+	if code, out, _ := h.run(ws, "status"); code != 0 || !strings.Contains(out, "(hc not on PATH)") {
+		t.Fatalf("expected human status note without hc, got code=%d out=%s", code, out)
+	}
+
+	// Doctor outside a workspace reports info and detects missing manifest file when inside workspace.
+	h.env["PATH"] = origPath
+	mockData := filepath.Join(h.root, "edge-mock.json")
+	mockLog := filepath.Join(h.root, "edge-mock.log")
+	h.installMockHCAndGH(mockData, mockLog)
+
+	nonWS := filepath.Join(h.root, "not-a-ws")
+	if err := os.MkdirAll(nonWS, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ = h.run(nonWS, "doctor", "--json")
+	if code != 0 {
+		t.Fatalf("doctor outside workspace failed (%d): %s", code, out)
+	}
+	doc := readJSON[doctorResult](t, out)
+	if doc.IsWorkspace {
+		t.Fatalf("expected IsWorkspace=false for %s", nonWS)
+	}
+
+	// Missing managed file triggers manifest warn; corrupted manifest triggers manifest fail.
+	if err := os.Remove(filepath.Join(ws, "docs", "COVERAGE.md")); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ = h.run(ws, "doctor", "--json")
+	if code != 0 || !strings.Contains(out, "missing: docs/COVERAGE.md") {
+		t.Fatalf("expected missing managed file warning, got code=%d out=%s", code, out)
+	}
+	if err := os.WriteFile(filepath.Join(ws, ".agent-template", "manifest.json"), []byte("{bad-json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := h.run(ws, "doctor", "--json"); code == 0 || !strings.Contains(out, "parse manifest") {
+		t.Fatalf("expected corrupt manifest fail, got code=%d out=%s", code, out)
+	}
+}
