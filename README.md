@@ -100,6 +100,63 @@ interactive `.bashrc`/`.zshrc`):
    command: PATH="$HOME/.nvm/versions/node/<version>/bin:$PATH" exec pi
    ```
 
+### Triage raw notes without launching implementation
+
+Use **triage only** when findings, retrospectives, or rough specs should become
+tracked issues before any code is written. Inline notes can be included in the
+initial supervisor launch:
+
+```bash
+cd ../my-project
+hc run --bg --outlive-parent --name supervisor --cwd "$PWD" supervisor \
+  "Triage only: turn these notes into issues and stop for my approval.
+- SSO login redirects to a blank page after callback.
+- CSV export timestamps should use the account timezone, or UTC if none is set.
+- Does the mobile app support SSO?"
+```
+
+For an existing supervisor, send additional inline notes instead of launching a
+second terminal:
+
+```bash
+hc send supervisor "Triage only: turn these notes into issues and stop for my approval. Notes: <notes>"
+```
+
+For a local file, either pass its absolute path directly or transfer it beside
+the supervisor terminal with `hc put` and use the path that command prints:
+
+```bash
+# Same-machine file: pass its path in the request.
+hc send supervisor "Triage only: read $PWD/intake-notes.md, create or update issues, then stop and report for approval."
+
+# Transfer a file the supervisor cannot already read.
+hc put supervisor ./intake-notes.md
+hc send supervisor "Triage only: read <path printed by hc put>, create or update issues, then stop and report for approval."
+```
+
+For a remote supervisor, use its `machine/t7` address in place of `supervisor`
+in both transfer commands.
+
+Before creating anything, the supervisor inspects the target repository's open
+issues using `gh issue list` with `--state open` and targeted `--search` queries. It adds new evidence to a matching open issue rather than creating a
+duplicate. Direct questions are answered or listed for clarification separately
+from actionable work. New or updated work issues have a reviewable outcome,
+acceptance criteria, dependencies (or "none"), and likely file ownership;
+project-scale intake also gets the tracking-issue plan described below.
+
+The supervisor must **stop after creating or updating issues**. Its report lists
+created issues, updated existing issues, and separated questions. It does not
+create worktrees or launch implementers until the operator approves the issue
+list; approval returns to the normal dependency and ownership scheduling flow.
+
+The inline notes above could produce this triage report (issue numbers are illustrative):
+
+| Input | Tracked result |
+| --- | --- |
+| Blank SSO callback | Updated existing **#398** with the callback evidence; no duplicate created. |
+| CSV account timezone | Created **#417**: export timestamps in the account timezone, fall back to UTC, and test both cases. No dependencies; likely files: `server/export/`, `tests/export/`. |
+| Mobile SSO question | Listed separately as a question for an answer or clarification; no work issue created. |
+
 ### Plan project-scale work before implementation
 
 The supervisor coordinates work; it does not implement application code. A
