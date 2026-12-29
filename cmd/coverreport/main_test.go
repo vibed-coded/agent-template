@@ -74,6 +74,41 @@ func TestMeasured(t *testing.T) {
 	if _, err := measured("x.go", init, blocks, map[int]bool{2: true}); err == nil {
 		t.Fatal("initializer silently omitted")
 	}
+	staticInit := []byte("package p\ntype F struct{ Path string; Mode int }\nvar files = []F{\n {Path: \"a\", Mode: 1},\n}\nvar ref = &files[0]\nvar s = (\"a\" + \"b\")\nvar n = -1\nvar pkg = p.Value\n")
+	// Note: index expression on line 6 fails when changed, static lines pass.
+	if _, err := measured("x.go", staticInit, nil, map[int]bool{4: true, 7: true, 8: true, 9: true}); err != nil {
+		t.Fatalf("static initializer failed: %v", err)
+	}
+	if _, err := measured("x.go", staticInit, nil, map[int]bool{6: true}); err == nil {
+		t.Fatal("index initializer accepted")
+	}
+	nestedInit := []byte("package p\nvar list = []int{\n calculate(),\n}\nvar m = map[string]int{\n \"k\": calculate(),\n}\nvar ch = make(chan int)\nvar r = <-ch\n")
+	for _, line := range []int{3, 6, 9} {
+		if _, err := measured("x.go", nestedInit, nil, map[int]bool{line: true}); err == nil {
+			t.Fatalf("executable initializer line %d accepted", line)
+		}
+	}
+	funcLitInit := []byte("package p\nvar fns = []func(){\n func() {\n  println(1)\n },\n}\n")
+	fnBlocks := []block{{3, 9, 5, 3, 0}}
+	gotLines, err := measured("x.go", funcLitInit, fnBlocks, map[int]bool{4: true})
+	if err != nil {
+		t.Fatalf("FuncLit initializer failed: %v", err)
+	}
+	if covered, ok := gotLines[4]; !ok || covered {
+		t.Fatalf("expected FuncLit body line 4 uncovered, got %v", gotLines)
+	}
+}
+
+func TestParseModule(t *testing.T) {
+	mod, err := parseModule("\n// leading comment\n\nmodule example.com/repo\n\ngo 1.27\n")
+	if err != nil || mod != "example.com/repo" {
+		t.Fatalf("got %q, %v", mod, err)
+	}
+	for _, bad := range []string{"", "// only comment\n", "go 1.27\nmodule example.com/repo\n", "module\n"} {
+		if _, err := parseModule(bad); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
 }
 
 func runGit(t *testing.T, dir string, args ...string) {
@@ -95,12 +130,12 @@ func TestReport(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("go.mod", "module example.com/repo\n")
+	write("go.mod", "// comment\nmodule example.com/repo\n")
 	write("a.go", "package p\nfunc f() {\n println(1)\n}\n")
 	runGit(t, dir, "add", ".")
 	runGit(t, dir, "commit", "-qm", "base")
-	write("a.go", "package p\nfunc f() {\n println(1)\n println(2)\n}\n")
-	write("profile", "mode: set\nexample.com/repo/a.go:2.10,5.2 2 0\n")
+	write("a.go", "package p\nfunc f() {\n println(1)\n println(2)\n println(3)\n println(4)\n println(5)\n println(6)\n println(7)\n println(8)\n}\n")
+	write("profile", "mode: set\nexample.com/repo/a.go:2.10,11.2 8 0\n")
 	if err := os.Mkdir(filepath.Join(dir, "coverage"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -123,12 +158,17 @@ func TestReport(t *testing.T) {
 	if err := json.Unmarshal(data, &s); err != nil {
 		t.Fatal(err)
 	}
-	if !s.Dirty || s.Total != 1 || s.Covered != 0 || s.Percent == nil || *s.Percent != 0 || s.HeadSHA != s.MergeBaseSHA {
+	if !s.Dirty || s.Total != 7 || s.Covered != 0 || s.Percent == nil || *s.Percent != 0 || s.HeadSHA != s.MergeBaseSHA {
 		t.Fatalf("summary: %+v", s)
 	}
 	data, err = os.ReadFile("coverage/diff.txt")
 	if err != nil || !strings.Contains(string(data), "a.go:4") {
 		t.Fatalf("diff: %s, %v", data, err)
+	}
+	idx9 := strings.Index(string(data), "a.go:9\n")
+	idx10 := strings.Index(string(data), "a.go:10\n")
+	if idx9 < 0 || idx10 < 0 || idx9 >= idx10 {
+		t.Fatalf("expected numeric sort (a.go:9 before a.go:10), got:\n%s", data)
 	}
 	if err := report("not-a-ref", "profile", "coverage"); err == nil {
 		t.Fatal("invalid base accepted")

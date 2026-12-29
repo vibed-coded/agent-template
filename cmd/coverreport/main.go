@@ -116,6 +116,59 @@ func inside(b block, p token.Position) bool {
 		(p.Line < b.endLine || p.Line == b.endLine && p.Column < b.endCol)
 }
 
+func checkInitExpr(fset *token.FileSet, path string, expr ast.Expr, changed map[int]bool) error {
+	switch e := expr.(type) {
+	case *ast.BasicLit, *ast.Ident, *ast.FuncLit:
+		return nil
+	case *ast.SelectorExpr:
+		return checkInitExpr(fset, path, e.X, changed)
+	case *ast.ParenExpr:
+		return checkInitExpr(fset, path, e.X, changed)
+	case *ast.UnaryExpr:
+		if e.Op != token.ARROW {
+			return checkInitExpr(fset, path, e.X, changed)
+		}
+	case *ast.BinaryExpr:
+		if err := checkInitExpr(fset, path, e.X, changed); err != nil {
+			return err
+		}
+		return checkInitExpr(fset, path, e.Y, changed)
+	case *ast.KeyValueExpr:
+		if err := checkInitExpr(fset, path, e.Key, changed); err != nil {
+			return err
+		}
+		return checkInitExpr(fset, path, e.Value, changed)
+	case *ast.CompositeLit:
+		for _, elt := range e.Elts {
+			if err := checkInitExpr(fset, path, elt, changed); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for line := fset.Position(expr.Pos()).Line; line <= fset.Position(expr.End()).Line; line++ {
+		if changed[line] {
+			return fmt.Errorf("Go coverage cannot measure changed package initializer %s:%d", path, line)
+		}
+	}
+	return nil
+}
+
+func parseModule(mod string) (string, error) {
+	for _, line := range strings.Split(mod, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "//") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "module" {
+			return fields[1], nil
+		}
+		break
+	}
+	return "", errors.New("invalid go.mod module declaration")
+}
+
 // measured returns executable token lines and whether any block on that line was hit.
 // Braces and punctuation alone are not executable; comments are ignored by Scanner.
 func measured(path string, src []byte, blocks []block, changed map[int]bool) (map[int]bool, error) {
@@ -124,8 +177,8 @@ func measured(path string, src []byte, blocks []block, changed map[int]bool) (ma
 	if err != nil {
 		return nil, err
 	}
-	// Go coverage does not instrument package variable initializers. Fail rather
-	// than report a misleading pass when such an initializer was changed.
+	// Go coverage does not instrument non-literal package variable initializers.
+	// Fail rather than report a misleading pass when such an expression was changed.
 	for _, decl := range file.Decls {
 		gen, ok := decl.(*ast.GenDecl)
 		if !ok || gen.Tok != token.VAR {
@@ -134,10 +187,8 @@ func measured(path string, src []byte, blocks []block, changed map[int]bool) (ma
 		for _, spec := range gen.Specs {
 			value := spec.(*ast.ValueSpec)
 			for _, expr := range value.Values {
-				for line := fset.Position(expr.Pos()).Line; line <= fset.Position(expr.End()).Line; line++ {
-					if changed[line] {
-						return nil, fmt.Errorf("Go coverage cannot measure changed package initializer %s:%d", path, line)
-					}
+				if err := checkInitExpr(fset, path, expr, changed); err != nil {
+					return nil, err
 				}
 			}
 		}
@@ -200,11 +251,11 @@ func report(base, profile, out string) error {
 	if err != nil {
 		return err
 	}
-	fields := strings.Fields(string(modBytes))
-	if len(fields) < 2 || fields[0] != "module" {
-		return errors.New("invalid go.mod module declaration")
+	module, err := parseModule(string(modBytes))
+	if err != nil {
+		return err
 	}
-	blocks, err := readProfile(profile, fields[1])
+	blocks, err := readProfile(profile, module)
 	if err != nil {
 		return err
 	}
@@ -212,7 +263,11 @@ func report(base, profile, out string) error {
 	if err != nil {
 		return err
 	}
-	var uncovered []string
+	type uncoveredLine struct {
+		path string
+		line int
+	}
+	var uncovered []uncoveredLine
 	s := summary{MergeBaseSHA: merge, HeadSHA: strings.TrimSpace(head), Dirty: status != ""}
 	for _, path := range strings.Split(files, "\x00") {
 		if path == "" || strings.HasSuffix(path, "_test.go") {
@@ -248,7 +303,7 @@ func report(base, profile, out string) error {
 			if hit {
 				s.Covered++
 			} else {
-				uncovered = append(uncovered, fmt.Sprintf("%s:%d", path, line))
+				uncovered = append(uncovered, uncoveredLine{path: path, line: line})
 			}
 		}
 	}
@@ -256,15 +311,24 @@ func report(base, profile, out string) error {
 		p := 100 * float64(s.Covered) / float64(s.Total)
 		s.Percent = &p
 	}
-	sort.Strings(uncovered)
+	sort.Slice(uncovered, func(i, j int) bool {
+		if uncovered[i].path != uncovered[j].path {
+			return uncovered[i].path < uncovered[j].path
+		}
+		return uncovered[i].line < uncovered[j].line
+	})
+	var uncoveredText []string
+	for _, u := range uncovered {
+		uncoveredText = append(uncoveredText, fmt.Sprintf("%s:%d", u.path, u.line))
+	}
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
 	}
 	text := fmt.Sprintf("Changed executable Go lines: %d/%d covered\n", s.Covered, s.Total)
 	text += "Excluded: Go test files (tests are not production code); non-Go files are not measured.\n"
-	if len(uncovered) > 0 {
-		text += "Uncovered:\n" + strings.Join(uncovered, "\n") + "\n"
+	if len(uncoveredText) > 0 {
+		text += "Uncovered:\n" + strings.Join(uncoveredText, "\n") + "\n"
 	}
 	if err := os.WriteFile(filepath.Join(out, "diff.txt"), []byte(text), 0o644); err != nil {
 		return err

@@ -72,8 +72,8 @@ For example, from the directory containing the downloaded files:
 grep '  gantry_linux_amd64$' SHA256SUMS | sha256sum -c -
 # On macOS arm64, use instead:
 # grep '  gantry_darwin_arm64$' SHA256SUMS | shasum -a 256 -c -
-chmod +x gantry_linux_amd64
-install gantry_linux_amd64 ~/.local/bin/gantry # ensure ~/.local/bin is on PATH
+mkdir -p ~/.local/bin
+install -m 0755 gantry_linux_amd64 ~/.local/bin/gantry # ensure ~/.local/bin is on PATH
 ```
 
 Select the file for your platform and check that its checksum reports `OK`.
