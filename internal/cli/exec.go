@@ -251,7 +251,7 @@ func (a *App) checkMainClean(projectDir string) mainStatus {
 	st := mainStatus{Path: mainDir}
 
 	if info, err := os.Lstat(mainDir); err != nil {
-		st.Error = fmt.Sprintf("%s is not a git clone; run `agent-template init` first", mainDir)
+		st.Error = fmt.Sprintf("%s is not a git clone; run `gantry init` first", mainDir)
 		st.ExitCode = 1
 		return st
 	} else if info.Mode()&os.ModeSymlink != 0 {
@@ -261,7 +261,7 @@ func (a *App) checkMainClean(projectDir string) mainStatus {
 	}
 
 	if _, err := os.Stat(filepath.Join(mainDir, ".git")); err != nil {
-		st.Error = fmt.Sprintf("%s is not a git clone; run `agent-template init` first", mainDir)
+		st.Error = fmt.Sprintf("%s is not a git clone; run `gantry init` first", mainDir)
 		st.ExitCode = 1
 		return st
 	}

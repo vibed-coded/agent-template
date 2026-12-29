@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	manifestRelPath = ".agent-template/manifest.json"
-	manifestSchema  = 1
+	manifestRelPath       = ".gantry/manifest.json"
+	legacyManifestRelPath = ".agent-template/manifest.json"
+	manifestSchema        = 1
 )
 
 // Manifest records scaffold provenance and per-file SHA-256 checksums for future upgrade safety.
@@ -109,14 +110,27 @@ func writeManifest(path string, m *Manifest) error {
 type manifestDrift struct {
 	Exists   bool     `json:"exists"`
 	Path     string   `json:"path"`
+	Legacy   bool     `json:"legacy,omitempty"`
 	Modified []string `json:"modified,omitempty"`
 	Missing  []string `json:"missing,omitempty"`
 	Error    string   `json:"error,omitempty"`
 }
 
+func resolveManifestReadPath(projectDir string) (string, bool) {
+	primary := filepath.Join(projectDir, filepath.FromSlash(manifestRelPath))
+	if _, err := os.Lstat(primary); err == nil || !os.IsNotExist(err) {
+		return primary, false
+	}
+	legacy := filepath.Join(projectDir, filepath.FromSlash(legacyManifestRelPath))
+	if _, err := os.Lstat(legacy); err == nil || !os.IsNotExist(err) {
+		return legacy, true
+	}
+	return primary, false
+}
+
 func inspectManifestDrift(projectDir string) manifestDrift {
-	mPath := filepath.Join(projectDir, filepath.FromSlash(manifestRelPath))
-	drift := manifestDrift{Path: mPath}
+	mPath, isLegacy := resolveManifestReadPath(projectDir)
+	drift := manifestDrift{Path: mPath, Legacy: isLegacy}
 
 	m, err := loadManifest(mPath)
 	if err != nil {
@@ -154,7 +168,7 @@ func inspectManifestDrift(projectDir string) manifestDrift {
 
 func (a *App) templateStateManifestPath(isolated bool) string {
 	if xdgState := a.Getenv("XDG_STATE_HOME"); xdgState != "" {
-		return filepath.Join(xdgState, "agent-template", "templates-manifest.json")
+		return filepath.Join(xdgState, "gantry", "templates-manifest.json")
 	}
 	// Never leak into real $HOME/.local/state when config path was explicitly isolated.
 	if isolated {
@@ -164,7 +178,7 @@ func (a *App) templateStateManifestPath(isolated bool) string {
 	if home == "" {
 		return ""
 	}
-	return filepath.Join(home, ".local", "state", "agent-template", "templates-manifest.json")
+	return filepath.Join(home, ".local", "state", "gantry", "templates-manifest.json")
 }
 
 func formatTimestamp(t time.Time) string {

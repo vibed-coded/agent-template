@@ -44,7 +44,7 @@ func (a *App) Run(args []string) int {
 	}
 
 	printVersion := func() {
-		fmt.Fprintf(a.Stdout, "agent-template %s (%s)\n", ScaffoldVersion(), runtime.Version())
+		fmt.Fprintf(a.Stdout, "gantry %s (%s)\n", ScaffoldVersion(), runtime.Version())
 	}
 	if args[0] == "--version" {
 		printVersion()
@@ -55,7 +55,7 @@ func (a *App) Run(args []string) int {
 		return 0
 	}
 	code := 0
-	root := &cobra.Command{Use: "agent-template", SilenceErrors: true, SilenceUsage: true}
+	root := &cobra.Command{Use: "gantry", SilenceErrors: true, SilenceUsage: true}
 	root.SetOut(a.Stdout)
 	root.SetErr(a.Stderr)
 	root.SetHelpFunc(func(_ *cobra.Command, _ []string) { a.printUsage(a.Stdout) })
@@ -68,7 +68,7 @@ func (a *App) Run(args []string) int {
 	root.AddCommand(leaf("init", a.runInit), leaf("doctor", a.runDoctor), leaf("status", a.runStatus))
 	version := &cobra.Command{Use: "version", Run: func(_ *cobra.Command, _ []string) { printVersion() }}
 	version.SetHelpFunc(func(_ *cobra.Command, _ []string) {
-		fmt.Fprintln(a.Stdout, "Usage: agent-template version\n\nPrint CLI and Go runtime version (also available as --version).")
+		fmt.Fprintln(a.Stdout, "Usage: gantry version\n\nPrint CLI and Go runtime version (also available as --version).")
 	})
 	root.AddCommand(version)
 	for _, group := range []struct {
@@ -92,13 +92,13 @@ func (a *App) Run(args []string) int {
 		RunE: func(_ *cobra.Command, topics []string) error {
 			cmd, remaining, err := root.Find(topics)
 			if err != nil || len(remaining) != 0 {
-				return fmt.Errorf("unknown help topic %q; run `agent-template help` for available commands", strings.Join(topics, " "))
+				return fmt.Errorf("unknown help topic %q; run `gantry help` for available commands", strings.Join(topics, " "))
 			}
 			return cmd.Help()
 		},
 	}
 	help.SetHelpFunc(func(_ *cobra.Command, _ []string) {
-		fmt.Fprintln(a.Stdout, "Usage: agent-template help [command]\n\nShow help for a command or subcommand.")
+		fmt.Fprintln(a.Stdout, "Usage: gantry help [command]\n\nShow help for a command or subcommand.")
 	})
 	root.SetHelpCommand(help)
 	root.SetArgs(args)
@@ -110,12 +110,12 @@ func (a *App) Run(args []string) int {
 }
 
 func (a *App) printUsage(w io.Writer) {
-	fmt.Fprint(w, `Usage: agent-template <command> [args]
+	fmt.Fprint(w, `Usage: gantry <command> [args]
 
 Commands:
   init <repo-url> [dir] [--no-wiki] [--dry-run] [--json]
       Initialize a distinct project workspace root with main/ (detached, read-only),
-      worktrees/, optional wiki/, scaffold files, and .agent-template/manifest.json.
+      worktrees/, optional wiki/, scaffold files, and .gantry/manifest.json.
       Never overwrites existing files and never modifies Herdr templates.
 
   hc install [--config-dir <path>] [--force] [--dry-run] [--json]

@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/vibed-coded/agent-template/internal/cli"
+	"github.com/vibed-coded/gantry/internal/cli"
 )
 
 func main() {

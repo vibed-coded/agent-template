@@ -7,7 +7,7 @@ import (
 	"path"
 	"path/filepath"
 
-	scaffold "github.com/vibed-coded/agent-template"
+	scaffold "github.com/vibed-coded/gantry"
 )
 
 type hcInstallResult struct {
@@ -23,7 +23,7 @@ type hcInstallResult struct {
 
 func (a *App) runHC(args []string) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
-		fmt.Fprint(a.Stdout, `Usage: agent-template hc install [--config-dir <path>] [--force] [--dry-run] [--json]
+		fmt.Fprint(a.Stdout, `Usage: gantry hc install [--config-dir <path>] [--force] [--dry-run] [--json]
 
 Explicitly install embedded Herdr role templates (implementer, reviewer, supervisor, wiki)
 as regular files into ${XDG_CONFIG_HOME:-~/.config}/herdr-core/templates/.

@@ -1,4 +1,4 @@
-module github.com/vibed-coded/agent-template
+module github.com/vibed-coded/gantry
 
 go 1.27.5
 
