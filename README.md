@@ -1,6 +1,6 @@
 # gantry
 
-A software factory remote protocol for worktree-isolated agents.
+A remote software factory pattern for worktree-isolated agents.
 
 `gantry` runs coding agents on a server or workstation and lets a human
 attach, watch, and steer them through Herdr (`hc`). A **supervisor** agent
