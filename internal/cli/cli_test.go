@@ -30,7 +30,7 @@ type mockTerminal struct {
 	CWD     string            `json:"cwd"`
 	Parent  string            `json:"parent"`
 	State   string            `json:"state"`
-	Labels  map[string]string `json:"labels,omitempty"`
+	Labels  map[string]string `json:"labels"`
 }
 
 type mockPR struct {
@@ -923,7 +923,7 @@ func TestWorktreeLifecycleStatusAndScriptCompatibility(t *testing.T) {
 		t.Fatalf("scripts/check-main-clean.sh failed: %v\n%s", err, out)
 	}
 
-	// Create worktree via CLI (delegates to scripts/wt-new.sh).
+	// Create worktree via the native CLI.
 	code, out, errOut := h.run(ws, "wt", "new", "--json", "feat", "42", "demo")
 	if code != 0 {
 		t.Fatalf("wt new failed (%d): %s %s", code, out, errOut)
@@ -946,7 +946,7 @@ func TestWorktreeLifecycleStatusAndScriptCompatibility(t *testing.T) {
 		t.Fatalf("expected human wt list output, got code=%d out=%s", code, out)
 	}
 
-	// Resolve symlinks to match pwd -P inside wt-clean.sh.
+	// Resolve symlinks to match the physical workspace path used by cleanup.
 	wtPath := created.Path
 	if resolved, err := filepath.EvalSymlinks(wtPath); err == nil {
 		wtPath = resolved
@@ -1059,7 +1059,7 @@ func TestWorktreeLifecycleStatusAndScriptCompatibility(t *testing.T) {
 	}
 }
 
-func TestWTCleanExplicitNamesWithoutPythonAndMissingHelperError(t *testing.T) {
+func TestWTLifecycleWithoutBashPythonOrScripts(t *testing.T) {
 	h := newHarness(t)
 	mockData := filepath.Join(h.root, "mock.json")
 	mockLog := filepath.Join(h.root, "mock.log")
@@ -1069,48 +1069,39 @@ func TestWTCleanExplicitNamesWithoutPythonAndMissingHelperError(t *testing.T) {
 	if code, _, errOut := h.run(h.root, "init", repo, ws); code != 0 {
 		t.Fatalf("init failed: %s", errOut)
 	}
-	if code, _, errOut := h.run(ws, "wt", "new", "feat", "9", "nopy"); code != 0 {
-		t.Fatalf("wt new failed: %s", errOut)
-	}
-	wtPath := filepath.Join(ws, "worktrees", "feat-9-nopy")
-	h.saveMock(mockData, mockState{
-		Terminals: []mockTerminal{
-			{Address: "t5", CWD: wtPath, Parent: "t1", State: "live"},
-		},
-	})
-
-	// Remove helper: discovery must fail with actionable message.
-	if err := os.Remove(filepath.Join(ws, "scripts", "wt-terminals.py")); err != nil {
+	if err := os.RemoveAll(filepath.Join(ws, "scripts")); err != nil {
 		t.Fatal(err)
 	}
-	code, out, _ := h.run(ws, "wt", "clean", "--json", "feat-9-nopy")
-	if code == 0 || !strings.Contains(out, "wt-terminals.py") {
-		t.Fatalf("expected actionable missing wt-terminals.py error, got code=%d out=%s", code, out)
-	}
-
-	// Also prove explicit-name cleanup succeeds even with a PATH containing only git, bash, and mock hc (no python3).
-	noPyBin := filepath.Join(h.root, "nopy-bin")
-	if err := os.MkdirAll(noPyBin, 0o755); err != nil {
+	git, err := exec.LookPath("git")
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range []string{"git", "bash", "dirname", "pwd"} {
-		if p, err := exec.LookPath(tool); err == nil {
-			_ = os.Symlink(p, filepath.Join(noPyBin, tool))
-		}
+	if err := os.Symlink(git, filepath.Join(h.binDir, "git")); err != nil {
+		t.Fatal(err)
 	}
-	_ = os.Symlink(filepath.Join(h.binDir, "hc"), filepath.Join(noPyBin, "hc"))
-	h.env["PATH"] = noPyBin
-	h.env["HC_TERMINAL_ID"] = ""
-
-	code, out, errOut := h.run(ws, "wt", "clean", "--json", "feat-9-nopy", "t5")
+	// PATH has only Git and our hc/gh test shims; the workspace has no scripts.
+	h.env["PATH"] = h.binDir
+	code, out, errOut := h.run(ws, "wt", "new", "--json", "feat", "9", "native")
 	if code != 0 {
-		t.Fatalf("explicit wt clean without python3 failed (%d): %s %s", code, out, errOut)
+		t.Fatalf("wt new failed: %s %s", out, errOut)
 	}
-	if _, err := os.Stat(wtPath); !os.IsNotExist(err) {
-		t.Fatalf("expected worktree %s removed", wtPath)
+	created := readJSON[wtNewResult](t, out)
+	h.saveMock(mockData, mockState{Terminals: []mockTerminal{
+		{Address: "t5", CWD: created.Path, Parent: "t1", State: "live", Labels: map[string]string{
+			"owner": "t1", "issue": "9", "role": "implementer",
+		}},
+	}, PRs: []mockPR{{HeadRefName: created.Branch, State: "CLOSED", Number: 1, URL: "https://example.invalid/1"}}})
+	if code, out, errOut := h.run(ws, "wt", "clean", "--stale", "feat-9-native"); code != 0 || !strings.Contains(out, "PR #1 closed") {
+		t.Fatalf("wt clean --stale failed (%d): %s %s", code, out, errOut)
+	}
+	if code, out, errOut := h.run(ws, "wt", "clean", "--json", "feat-9-native"); code != 0 {
+		t.Fatalf("wt clean failed (%d): %s %s", code, out, errOut)
+	}
+	if _, err := os.Stat(created.Path); !os.IsNotExist(err) {
+		t.Fatalf("expected worktree %s removed", created.Path)
 	}
 	if muts := mutationCalls(t, mockLog); len(muts) != 2 || muts[0][2] != "t5" || muts[1][2] != "t5" {
-		t.Fatalf("expected kill/rm for explicit t5, got %v", muts)
+		t.Fatalf("expected kill/rm for discovered t5, got %v", muts)
 	}
 }
 

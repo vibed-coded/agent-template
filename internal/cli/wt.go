@@ -57,14 +57,15 @@ func (a *App) runWT(args []string) int {
 
 Subcommands:
   wt new [--dir <project-dir>] [--json] <type> <issue-num> <slug> [base-ref]
-      Delegates to <project-dir>/scripts/wt-new.sh (requires git and bash).
+      Fetches origin and creates a worktree from detached, clean main/ (requires git).
 
   wt list [--dir <project-dir>] [--json]
       Lists git worktrees registered under <project-dir>/main.
 
   wt clean [--dir <project-dir>] [--terminals-only | --stale] [--json] <worktree-name> [hc-terminal ...]
-      Delegates to <project-dir>/scripts/wt-clean.sh, preserving #10 safety checks
-      (requires bash; label discovery/--stale require python3 and scripts/wt-terminals.py).
+      Removes a clean worktree and retires owned hc terminals. --terminals-only preserves
+      the worktree; --stale reports candidates without changes (uses gh for PR status).
+      Explicit terminal names bypass ownership discovery.
 `)
 		if len(args) == 0 {
 			return 2
@@ -89,7 +90,7 @@ func (a *App) listWorktrees(projectDir string) ([]worktreeEntry, error) {
 	if _, err := os.Stat(filepath.Join(mainDir, ".git")); err != nil {
 		return nil, fmt.Errorf("%s is not a git clone; run `gantry init` first", mainDir)
 	}
-	res, err := a.runGit(mainDir, "worktree", "list", "--porcelain")
+	res, err := a.runGit(mainDir, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		return nil, fmt.Errorf("git worktree list failed: %s", strings.TrimSpace(res.Stderr))
 	}
@@ -105,8 +106,7 @@ func parseWorktreePorcelain(out string) []worktreeEntry {
 		}
 		cur = nil
 	}
-	for _, rawLine := range strings.Split(out, "\n") {
-		line := strings.TrimRight(rawLine, "\r")
+	for _, line := range strings.Split(out, "\x00") {
 		if line == "" {
 			flush()
 			continue
@@ -209,58 +209,83 @@ func (a *App) runWTNew(args []string) int {
 	if _, err := a.lookPath("git"); err != nil {
 		return a.fail(jsonOut, "git not found on PATH; install Git and retry")
 	}
-	if _, err := a.lookPath("bash"); err != nil {
-		return a.fail(jsonOut, "bash not found on PATH; wt new reuses scripts/wt-new.sh which requires bash")
-	}
-
-	projectDir, err := a.resolveDir(flags["dir"])
-	if err != nil {
-		return a.fail(jsonOut, err.Error())
-	}
-	mainCheck := a.checkMainClean(projectDir)
-	if !mainCheck.OK {
-		return a.fail(jsonOut, mainCheck.Error)
-	}
-
-	scriptPath := filepath.Join(projectDir, "scripts", "wt-new.sh")
-	if _, err := os.Stat(scriptPath); err != nil {
-		return a.fail(jsonOut, fmt.Sprintf("missing %s; initialize this project workspace first", scriptPath))
-	}
-
-	cmdArgs := append([]string{scriptPath}, pos...)
-	out, err := a.runCmd(projectDir, "bash", cmdArgs...)
-	if err != nil {
-		msg := strings.TrimSpace(out.Stderr)
-		if msg == "" {
-			msg = strings.TrimSpace(out.Stdout)
+	for _, part := range pos[:3] {
+		if err := validateWorktreeName(part); err != nil {
+			return a.fail(jsonOut, err.Error())
 		}
-		if msg == "" {
-			msg = err.Error()
-		}
-		return a.fail(jsonOut, msg)
 	}
-
 	wtType, issue, slug := pos[0], pos[1], pos[2]
+	wtName := fmt.Sprintf("%s-%s-%s", wtType, issue, slug)
+	branch := fmt.Sprintf("%s/%s-%s", wtType, issue, slug)
 	baseRef := ""
 	if len(pos) == 4 {
 		baseRef = pos[3]
+		if strings.HasPrefix(baseRef, "-") {
+			return a.fail(jsonOut, "base ref must not start with '-'")
+		}
 	}
-	wtName := fmt.Sprintf("%s-%s-%s", wtType, issue, slug)
-	res := wtNewResult{
-		OK:           true,
-		ProjectDir:   projectDir,
-		WorktreeName: wtName,
-		Branch:       fmt.Sprintf("%s/%s-%s", wtType, issue, slug),
-		Path:         filepath.Join(projectDir, "worktrees", wtName),
-		BaseRef:      baseRef,
-		Output:       strings.TrimSpace(out.Stdout),
+
+	projectDir, err := a.resolveWTProject(flags["dir"])
+	if err != nil {
+		return a.fail(jsonOut, err.Error())
 	}
+	wtPath, exists, err := inspectWTPath(projectDir, wtName)
+	if err != nil {
+		return a.fail(jsonOut, err.Error())
+	}
+	if exists {
+		return a.fail(jsonOut, fmt.Sprintf("worktree path already exists: %s", wtPath))
+	}
+	main := a.checkMainClean(projectDir)
+	if !main.OK {
+		return a.fail(jsonOut, main.Error)
+	}
+	branchRef := "refs/heads/" + branch
+	if _, err := a.runGit(main.Path, "check-ref-format", branchRef); err != nil {
+		return a.fail(jsonOut, fmt.Sprintf("invalid branch %q", branch))
+	}
+	var output strings.Builder
+	fmt.Fprintf(&output, "Fetching origin in %s...\n", main.Path)
+	if out, err := a.runGit(main.Path, "fetch", "--prune", "origin"); err != nil {
+		return a.fail(jsonOut, commandFailure("git fetch --prune origin", out, err).Error())
+	}
+	if baseRef == "" {
+		out, err := a.runGit(main.Path, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
+		baseRef = "origin/main"
+		if err == nil {
+			baseRef = strings.TrimSpace(out.Stdout)
+		} else if out.ExitCode != 1 {
+			return a.fail(jsonOut, commandFailure("resolve origin/HEAD", out, err).Error())
+		}
+	}
+
+	var addArgs []string
+	out, err := a.runGit(main.Path, "show-ref", "--verify", "--quiet", branchRef)
+	switch {
+	case err == nil:
+		fmt.Fprintf(&output, "Checking out existing branch %s -> %s\n", branch, wtPath)
+		addArgs = []string{"worktree", "add", "--", wtPath, branch}
+	case out.ExitCode == 1:
+		base, err := a.runGit(main.Path, "rev-parse", "--verify", "--end-of-options", baseRef+"^{commit}")
+		if err != nil {
+			return a.fail(jsonOut, commandFailure(fmt.Sprintf("resolve base ref %q", baseRef), base, err).Error())
+		}
+		fmt.Fprintf(&output, "Creating branch %s from %s -> %s\n", branch, baseRef, wtPath)
+		addArgs = []string{"worktree", "add", "-b", branch, "--", wtPath, strings.TrimSpace(base.Stdout)}
+	default:
+		return a.fail(jsonOut, commandFailure("check existing branch", out, err).Error())
+	}
+	if out, err := a.runGit(main.Path, addArgs...); err != nil {
+		return a.fail(jsonOut, commandFailure("git worktree add", out, err).Error())
+	} else {
+		output.WriteString(out.Stdout)
+	}
+	fmt.Fprintf(&output, "Ready: %s (branch: %s)\n", wtPath, branch)
 	if jsonOut {
-		return a.writeJSON(res)
+		return a.writeJSON(wtNewResult{OK: true, ProjectDir: projectDir, WorktreeName: wtName,
+			Branch: branch, Path: wtPath, BaseRef: baseRef, Output: strings.TrimSpace(output.String())})
 	}
-	if out.Stdout != "" {
-		fmt.Fprint(a.Stdout, out.Stdout)
-	}
+	fmt.Fprint(a.Stdout, output.String())
 	return 0
 }
 
@@ -296,72 +321,87 @@ func (a *App) runWTClean(args []string) int {
 		return a.fail(jsonOut, "--stale does not accept explicit terminal names")
 	}
 
-	if _, err := a.lookPath("bash"); err != nil {
-		return a.fail(jsonOut, "bash not found on PATH; wt clean reuses scripts/wt-clean.sh which requires bash")
+	for _, term := range explicit {
+		if term == "" || strings.HasPrefix(term, "-") {
+			return a.fail(jsonOut, fmt.Sprintf("invalid terminal name %q", term))
+		}
 	}
-
-	projectDir, err := a.resolveDir(flags["dir"])
+	projectDir, err := a.resolveWTProject(flags["dir"])
 	if err != nil {
 		return a.fail(jsonOut, err.Error())
 	}
-	scriptPath := filepath.Join(projectDir, "scripts", "wt-clean.sh")
-	if _, err := os.Stat(scriptPath); err != nil {
-		return a.fail(jsonOut, fmt.Sprintf("missing %s; initialize this project workspace first", scriptPath))
-	}
-
-	// Provide actionable preflight if label discovery / --stale needs python3 or wt-terminals.py.
-	if len(explicit) == 0 {
-		helperPath := filepath.Join(projectDir, "scripts", "wt-terminals.py")
-		if _, err := a.lookPath("python3"); err != nil {
-			return a.fail(jsonOut, "label discovery/--stale requires python3 and scripts/wt-terminals.py; install python3 or pass explicit terminal names")
-		}
-		if _, err := os.Stat(helperPath); err != nil {
-			return a.fail(jsonOut, fmt.Sprintf("label discovery/--stale requires %s; backfill with init or pass explicit terminal names", helperPath))
-		}
-	}
-
-	mode := "clean"
-	scriptArgs := []string{scriptPath}
-	if terminalsOnly {
-		mode = "terminals-only"
-		scriptArgs = append(scriptArgs, "--terminals-only")
-	} else if stale {
-		mode = "stale"
-		scriptArgs = append(scriptArgs, "--stale")
-	}
-	scriptArgs = append(scriptArgs, wtName)
-	scriptArgs = append(scriptArgs, explicit...)
-
-	out, err := a.runCmd(projectDir, "bash", scriptArgs...)
+	wtPath, exists, err := inspectWTPath(projectDir, wtName)
 	if err != nil {
-		msg := strings.TrimSpace(out.Stderr)
-		if msg == "" {
-			msg = strings.TrimSpace(out.Stdout)
+		return a.fail(jsonOut, err.Error())
+	}
+	mainDir := filepath.Join(projectDir, "main")
+	mode := "clean"
+	switch {
+	case stale:
+		mode = "stale"
+	case terminalsOnly:
+		mode = "terminals-only"
+	default:
+		if main := a.checkMainClean(projectDir); !main.OK {
+			return a.fail(jsonOut, main.Error)
 		}
-		if msg == "" {
-			msg = err.Error()
+		if exists {
+			if err := a.checkWTRemovable(projectDir, wtPath); err != nil {
+				return a.fail(jsonOut, err.Error())
+			}
 		}
-		return a.fail(jsonOut, msg)
 	}
 
-	res := wtCleanResult{
-		OK:           true,
-		ProjectDir:   projectDir,
-		Mode:         mode,
-		WorktreeName: wtName,
-		Path:         filepath.Join(projectDir, "worktrees", wtName),
-		Explicit:     explicit,
-		Output:       strings.TrimSpace(out.Stdout),
+	res := wtCleanResult{OK: true, ProjectDir: projectDir, Mode: mode,
+		WorktreeName: wtName, Path: wtPath, Explicit: explicit}
+	var output strings.Builder
+	if len(explicit) > 0 {
+		// Explicit names remain an operator assertion, with best-effort kill/rm.
+		if _, err := a.lookPath("hc"); err == nil {
+			for _, term := range explicit {
+				fmt.Fprintf(&output, "Stopping hc terminal: %s\n", term)
+				_, _ = a.runCmd(projectDir, "hc", "kill", term)
+				_, _ = a.runCmd(projectDir, "hc", "rm", term)
+			}
+		}
+	} else {
+		scope, err := a.wtTerminalScope(projectDir, wtName, wtPath)
+		if err != nil {
+			return a.fail(jsonOut, err.Error())
+		}
+		candidates, err := scope.discover(a)
+		if err != nil {
+			return a.fail(jsonOut, err.Error())
+		}
+		if stale {
+			res.Stale, err = a.staleWTTerminals(mainDir, scope.branch, candidates)
+			if err != nil {
+				return a.fail(jsonOut, err.Error())
+			}
+			fmt.Fprintln(&output, "ADDRESS\tROLE\tSTATE\tREASON")
+			for _, term := range res.Stale {
+				fmt.Fprintf(&output, "%s\t%s\t%s\t%s\n", term.Address, term.Role, term.State, term.Reason)
+			}
+		} else if err := scope.retire(a, candidates, &output); err != nil {
+			return a.fail(jsonOut, err.Error())
+		}
 	}
-	if stale {
-		res.Stale = parseStaleTSV(out.Stdout)
+
+	if mode == "clean" {
+		if exists {
+			fmt.Fprintf(&output, "Removing worktree: %s\n", wtPath)
+			if out, err := a.runGit(mainDir, "worktree", "remove", "--", wtPath); err != nil {
+				return a.fail(jsonOut, commandFailure("git worktree remove", out, err).Error())
+			}
+		} else {
+			fmt.Fprintf(&output, "Worktree path not present: %s (metadata not pruned).\n", wtPath)
+		}
 	}
 	if jsonOut {
+		res.Output = strings.TrimSpace(output.String())
 		return a.writeJSON(res)
 	}
-	if out.Stdout != "" {
-		fmt.Fprint(a.Stdout, out.Stdout)
-	}
+	fmt.Fprint(a.Stdout, output.String())
 	return 0
 }
 
@@ -372,28 +412,71 @@ func validateWorktreeName(name string) error {
 	if strings.HasPrefix(name, "-") {
 		return fmt.Errorf("invalid worktree name %q: must not start with '-'", name)
 	}
+	if strings.ContainsAny(name, "\x00\r\n\t") || filepath.VolumeName(name) != "" {
+		return fmt.Errorf("invalid worktree name %q", name)
+	}
 	return nil
 }
 
-func parseStaleTSV(output string) []staleCandidate {
-	var items []staleCandidate
-	for i, line := range strings.Split(strings.TrimSpace(output), "\n") {
-		if i == 0 && strings.HasPrefix(line, "ADDRESS\t") {
-			continue
-		}
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		parts := strings.SplitN(line, "\t", 4)
-		if len(parts) < 4 {
-			continue
-		}
-		items = append(items, staleCandidate{
-			Address: parts[0],
-			Role:    parts[1],
-			State:   parts[2],
-			Reason:  parts[3],
-		})
+func (a *App) resolveWTProject(dir string) (string, error) {
+	projectDir, err := a.resolveDir(dir)
+	if err != nil {
+		return "", err
 	}
-	return items
+	// Match the physical workspace path used by git and the legacy scripts.
+	return filepath.EvalSymlinks(projectDir)
+}
+
+func inspectWTPath(projectDir, name string) (path string, exists bool, err error) {
+	root := filepath.Join(projectDir, "worktrees")
+	path = filepath.Join(root, name)
+	for _, dir := range []string{root, path} {
+		info, err := os.Lstat(dir)
+		if os.IsNotExist(err) {
+			return path, false, nil
+		}
+		if err != nil {
+			return path, false, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return path, false, fmt.Errorf("worktree paths must not be symlinks: %s", dir)
+		}
+		if !info.IsDir() {
+			return path, false, fmt.Errorf("not a worktree directory: %s", dir)
+		}
+	}
+	return path, true, nil
+}
+
+func (a *App) checkWTRemovable(projectDir, path string) error {
+	top, err := a.runGit(path, "rev-parse", "--show-toplevel")
+	if err != nil || strings.TrimSuffix(top.Stdout, "\n") != path {
+		return fmt.Errorf("not the expected worktree: %s", path)
+	}
+	status, err := a.runGit(path, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")
+	if err != nil {
+		return commandFailure("inspect worktree status", status, err)
+	}
+	if status.Stdout != "" {
+		return fmt.Errorf("worktree has uncommitted or untracked changes: %s", path)
+	}
+	worktrees, err := a.listWorktrees(projectDir)
+	if err != nil {
+		return err
+	}
+	for _, wt := range worktrees {
+		if wt.Path == path && !wt.Bare && !wt.Locked && !wt.Prunable {
+			return nil
+		}
+	}
+	return fmt.Errorf("worktree is not registered in main/ or is locked or prunable: %s", path)
+}
+
+func commandFailure(action string, out cmdResult, err error) error {
+	for _, text := range []string{out.Stderr, out.Stdout} {
+		if text = strings.TrimSpace(text); text != "" {
+			return fmt.Errorf("%s: %s", action, text)
+		}
+	}
+	return fmt.Errorf("%s: %w", action, err)
 }

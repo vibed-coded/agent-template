@@ -83,8 +83,8 @@ and—when run inside a project workspace root—main/ cleanliness and manifest 
 	hasGit := checkTool("git", "fail", "required for init, worktrees, and main/ verification", "Install Git and ensure it is on PATH.")
 	hasHC := checkTool("hc", "fail", "required for Herdr terminals, status, and wt clean", "Install herdr-core (hc) and ensure it is on PATH.")
 	checkTool("gh", "fail", "required for GitHub issues/PRs and wt clean --stale", "Install GitHub CLI (gh) and authenticate with `gh auth login`.")
-	checkTool("bash", "warn", "required by installed workspace scripts (wt new, wt clean, ./scripts/*.sh)", "Install bash (Bash 4+ needed for check-baseline.sh).")
-	checkTool("python3", "warn", "required for wt clean label discovery/--stale via scripts/wt-terminals.py (explicit terminal names work without Python)", "Install Python 3 or pass explicit terminal names to wt clean.")
+	checkTool("bash", "warn", "required by installed legacy workspace scripts, not by native wt commands", "Install bash to run the legacy scripts (Bash 4+ needed for check-baseline.sh).")
+	checkTool("python3", "warn", "required for label discovery in legacy scripts/wt-clean.sh, not in gantry wt clean", "Install Python 3 for the legacy script or use gantry wt clean.")
 
 	// 2. Herdr templates presence.
 	tplDir, _, tplErr := a.resolveHerdrTemplatesDir(flags["config-dir"])
