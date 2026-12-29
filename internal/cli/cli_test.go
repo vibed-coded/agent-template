@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	scaffold "github.com/vibed-coded/agent-template"
+	scaffold "github.com/vibed-coded/gantry"
 )
 
 type mockState struct {
@@ -402,10 +402,10 @@ func TestTopLevelUsageAndVersion(t *testing.T) {
 	if code, _, _ := h.run(h.root); code != 2 {
 		t.Fatalf("expected exit 2 on empty args, got %d", code)
 	}
-	if code, out, _ := h.run(h.root, "--help"); code != 0 || !strings.Contains(out, "Usage: agent-template") {
+	if code, out, _ := h.run(h.root, "--help"); code != 0 || !strings.Contains(out, "Usage: gantry") {
 		t.Fatalf("expected usage on --help, got code=%d out=%s", code, out)
 	}
-	if code, out, _ := h.run(h.root, "version"); code != 0 || !strings.Contains(out, "agent-template ") {
+	if code, out, _ := h.run(h.root, "version"); code != 0 || !strings.Contains(out, "gantry ") {
 		t.Fatalf("expected version string, got code=%d out=%s", code, out)
 	}
 	if code, _, errOut := h.run(h.root, "nonexistent"); code != 2 || !strings.Contains(errOut, "unknown command") {
@@ -559,6 +559,117 @@ func TestInitIdempotenceNoOverwriteAndBackfill(t *testing.T) {
 	}
 }
 
+func TestLegacyManifestFallbackAndNonDestructiveMigration(t *testing.T) {
+	h := newHarness(t)
+	repo := h.createBareRepo("legacy.git")
+	target := filepath.Join(h.root, "legacy-work")
+	if code, out, errOut := h.run(h.root, "init", repo, target, "--no-wiki", "--json"); code != 0 {
+		t.Fatalf("init failed (%d): %s %s", code, out, errOut)
+	}
+
+	currentDir := filepath.Join(target, ".gantry")
+	legacyDir := filepath.Join(target, ".agent-template")
+	if err := os.Rename(currentDir, legacyDir); err != nil {
+		t.Fatal(err)
+	}
+	legacyPath := filepath.Join(legacyDir, "manifest.json")
+	legacyBefore, err := os.ReadFile(legacyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mockData := filepath.Join(h.root, "legacy-mock.json")
+	mockLog := filepath.Join(h.root, "legacy-mock.log")
+	h.installMockHCAndGH(mockData, mockLog)
+	code, out, errOut := h.run(target, "doctor", "--json")
+	if code != 0 {
+		t.Fatalf("doctor with legacy manifest failed (%d): %s %s", code, out, errOut)
+	}
+	doc := readJSON[doctorResult](t, out)
+	foundLegacy := false
+	for _, check := range doc.Checks {
+		if check.Name == "workspace:manifest" && check.Status == "ok" && strings.Contains(check.Detail, "legacy") && strings.Contains(check.Detail, legacyPath) {
+			foundLegacy = true
+		}
+	}
+	if !foundLegacy {
+		t.Fatalf("expected doctor to read legacy manifest, got %+v", doc.Checks)
+	}
+
+	// A local conflict must retain its original managed hash from the legacy manifest.
+	agentsPath := filepath.Join(target, "AGENTS.md")
+	if err := os.WriteFile(agentsPath, []byte("# local legacy edit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = h.run(h.root, "init", repo, target, "--no-wiki", "--json")
+	if code != 0 {
+		t.Fatalf("legacy workspace re-init failed (%d): %s %s", code, out, errOut)
+	}
+	res := readJSON[initResult](t, out)
+	currentPath := filepath.Join(currentDir, "manifest.json")
+	if res.ManifestPath != currentPath {
+		t.Fatalf("expected new manifest path %s, got %s", currentPath, res.ManifestPath)
+	}
+	currentManifest, err := loadManifest(currentPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyManifest, err := loadManifest(legacyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if currentManifest.Files["AGENTS.md"] != legacyManifest.Files["AGENTS.md"] {
+		t.Fatalf("legacy managed hash was not preserved: current=%+v legacy=%+v", currentManifest.Files["AGENTS.md"], legacyManifest.Files["AGENTS.md"])
+	}
+	legacyAfter, err := os.ReadFile(legacyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(legacyAfter, legacyBefore) {
+		t.Fatalf("legacy manifest was modified during migration")
+	}
+	if content, err := os.ReadFile(agentsPath); err != nil || string(content) != "# local legacy edit\n" {
+		t.Fatalf("local edit was not preserved: %q, %v", content, err)
+	}
+
+	// Once both manifests exist, the current path takes precedence.
+	if path, legacy := resolveManifestReadPath(target); path != currentPath || legacy {
+		t.Fatalf("expected current manifest precedence, got path=%s legacy=%v", path, legacy)
+	}
+}
+
+func TestLooksLikeWorkspaceWithLegacyManifest(t *testing.T) {
+	root := t.TempDir()
+	legacyDir := filepath.Join(root, ".agent-template")
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "manifest.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !looksLikeWorkspace(root) {
+		t.Fatalf("legacy manifest should identify an existing workspace")
+	}
+}
+
+func TestTemplateStateManifestPath(t *testing.T) {
+	env := map[string]string{
+		"HOME":           "/home/test",
+		"XDG_STATE_HOME": "/state",
+	}
+	app := &App{Getenv: func(key string) string { return env[key] }}
+	if got, want := app.templateStateManifestPath(false), filepath.Join("/state", "gantry", "templates-manifest.json"); got != want {
+		t.Fatalf("XDG state path: got %s want %s", got, want)
+	}
+	env["XDG_STATE_HOME"] = ""
+	if got, want := app.templateStateManifestPath(false), filepath.Join("/home/test", ".local", "state", "gantry", "templates-manifest.json"); got != want {
+		t.Fatalf("home state path: got %s want %s", got, want)
+	}
+	if got := app.templateStateManifestPath(true); got != "" {
+		t.Fatalf("isolated config must not write home state, got %s", got)
+	}
+}
+
 func TestInitWikiOptionalAndNoWikiFlag(t *testing.T) {
 	h := newHarness(t)
 	repo := h.createBareRepo("service.git")
@@ -660,8 +771,9 @@ func TestHCInstallExplicitConflictForceAndSymlinkSafety(t *testing.T) {
 	if !inst.OK || inst.ConfigDir != tplDir || len(inst.Files) != len(scaffold.HerdrTemplates) {
 		t.Fatalf("unexpected hc install result: %+v", inst)
 	}
-	if inst.StateManifestPath == "" {
-		t.Fatalf("expected state manifest path under XDG_STATE_HOME")
+	wantStatePath := filepath.Join(h.xdgState, "gantry", "templates-manifest.json")
+	if inst.StateManifestPath != wantStatePath {
+		t.Fatalf("state manifest path: got %q want %q", inst.StateManifestPath, wantStatePath)
 	}
 	if _, err := os.Stat(inst.StateManifestPath); err != nil {
 		t.Fatalf("expected state manifest file: %v", err)
@@ -935,7 +1047,7 @@ func TestWorktreeLifecycleStatusAndScriptCompatibility(t *testing.T) {
 	}
 
 	// Removing manifest still works cleanly in doctor (no migration required).
-	if err := os.Remove(filepath.Join(ws, ".agent-template", "manifest.json")); err != nil {
+	if err := os.Remove(filepath.Join(ws, ".gantry", "manifest.json")); err != nil {
 		t.Fatal(err)
 	}
 	code, out, errOut = h.run(ws, "doctor", "--json")
@@ -1068,11 +1180,11 @@ func TestHelpTopics(t *testing.T) {
 		}
 	}
 	code, out, errOut := h.run(h.root, "help")
-	if code != 0 || errOut != "" || !strings.Contains(out, "Usage: agent-template <command>") {
+	if code != 0 || errOut != "" || !strings.Contains(out, "Usage: gantry <command>") {
 		t.Fatalf("help: code=%d out=%q err=%q", code, out, errOut)
 	}
 	code, out, errOut = h.run(h.root, "version")
-	if code != 0 || errOut != "" || !strings.HasPrefix(out, "agent-template ") {
+	if code != 0 || errOut != "" || !strings.HasPrefix(out, "gantry ") {
 		t.Fatalf("version: code=%d out=%q err=%q", code, out, errOut)
 	}
 	versionOut := out
@@ -1232,7 +1344,7 @@ func TestEdgeCasesSymlinkDestNonWorkspaceAndHCUnavailable(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "missing: docs/COVERAGE.md") {
 		t.Fatalf("expected missing managed file warning, got code=%d out=%s", code, out)
 	}
-	if err := os.WriteFile(filepath.Join(ws, ".agent-template", "manifest.json"), []byte("{bad-json"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(ws, ".gantry", "manifest.json"), []byte("{bad-json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if code, out, _ := h.run(ws, "doctor", "--json"); code == 0 || !strings.Contains(out, "parse manifest") {
@@ -1244,16 +1356,16 @@ func TestInitConfinesWritesAndRejectsGitMetadataTargets(t *testing.T) {
 	h := newHarness(t)
 	repo := h.createBareRepo("confined.git")
 
-	// 1. Symlinked .agent-template/manifest.json must not overwrite external target.
+	// 1. Symlinked .gantry/manifest.json must not overwrite external target.
 	wsManifestSym := filepath.Join(h.root, "ws-manifest-sym")
-	if err := os.MkdirAll(filepath.Join(wsManifestSym, ".agent-template"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(wsManifestSym, ".gantry"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	victim := filepath.Join(h.root, "victim.txt")
 	if err := os.WriteFile(victim, []byte("do not touch\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(victim, filepath.Join(wsManifestSym, ".agent-template", "manifest.json")); err != nil {
+	if err := os.Symlink(victim, filepath.Join(wsManifestSym, ".gantry", "manifest.json")); err != nil {
 		t.Fatal(err)
 	}
 	if code, out, _ := h.run(h.root, "init", repo, wsManifestSym, "--json"); code == 0 || !strings.Contains(out, "not a regular file") {
@@ -1263,8 +1375,8 @@ func TestInitConfinesWritesAndRejectsGitMetadataTargets(t *testing.T) {
 		t.Fatalf("external symlink target was overwritten: %q", string(b))
 	}
 
-	// 2. Symlinked intermediate directories (scripts, docs, worktrees, .agent-template) must fail closed.
-	for _, sub := range []string{"scripts", "docs", "worktrees", ".agent-template"} {
+	// 2. Symlinked intermediate directories (scripts, docs, worktrees, .gantry) must fail closed.
+	for _, sub := range []string{"scripts", "docs", "worktrees", ".gantry"} {
 		t.Run("symlink_"+sub, func(t *testing.T) {
 			ws := filepath.Join(h.root, "ws-sym-"+sub)
 			extDir := filepath.Join(h.root, "ext-"+sub)

@@ -1,6 +1,8 @@
-# agent-template
+# gantry
 
-Reusable scaffold for a worktree-isolated agent pipeline using:
+A software factory remote protocol for worktree-isolated agents.
+
+Built on:
 
 - **`hc` (herdr-core)** — persistent, watchable, steerable agent terminals (`pi`, `claude`, `codex`, etc.)
 - **`git worktree`** — strict isolation off a read-only `main/` clone
@@ -74,7 +76,7 @@ hc send supervisor "Approve PR #123 for merge."
 ```
 
 The experimental Go CLI can also launch the installed role from an initialized
-workspace: `agent-template supervisor launch --dir ../my-project "<project goal>"`.
+workspace: `gantry supervisor launch --dir ../my-project "<project goal>"`.
 It checks that `main/` is clean and detached and that Herdr sees the supervisor
 template before starting it. If initial delivery cannot be confirmed, inspect
 the reported terminal before retrying or sending the goal again.
@@ -82,9 +84,27 @@ the reported terminal before retrying or sending the goal again.
 The CLI's `hc install` copies embedded templates as regular files into Herdr's
 configuration directory; unlike the repo-managed symlinks, they survive moving
 the scaffold clone. Herdr discovers roles in its configuration directory, not
-an arbitrary project's `.agent-template/` directory. `--config-dir` only chooses
+an arbitrary project's `.gantry/` directory (existing `.agent-template/`
+manifests are still read non-destructively for legacy workspaces). `--config-dir` only chooses
 where to copy files; it does not configure Herdr's template discovery. Project-
 local templates would require a separate discovery/configuration design.
+
+### Upgrading from agent-template
+
+Build the renamed CLI with `go build ./cmd/gantry`. New workspaces use
+`.gantry/manifest.json`; template-install state uses
+`${XDG_STATE_HOME:-~/.local/state}/gantry/templates-manifest.json`. `gantry doctor`
+continues to read `.agent-template/manifest.json` when the current manifest is
+absent. Re-running `gantry init` preserves local edits and legacy managed hashes,
+writes the current manifest, and leaves the legacy directory untouched.
+
+After an operator completes the GitHub repository rename, update existing clones
+(the old remote redirects during the transition):
+
+```bash
+git remote set-url origin https://github.com/vibed-coded/gantry.git
+git remote -v
+```
 
 - **Why `--outlive-parent` (not `--no-parent`):** launched from a Herdr tab,
   `supervisor` and its child `impl-*` / `rev-*` terminals inherit the tab's

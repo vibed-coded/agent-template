@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	scaffold "github.com/vibed-coded/agent-template"
+	scaffold "github.com/vibed-coded/gantry"
 )
 
 type filePlan struct {
@@ -52,22 +52,22 @@ func (a *App) runInit(args []string) int {
 		return a.fail(jsonOut, err.Error())
 	}
 	if boolFlag(flags, "help") {
-		fmt.Fprint(a.Stdout, `Usage: agent-template init <repo-url> [dir] [--no-wiki] [--dry-run] [--json]
+		fmt.Fprint(a.Stdout, `Usage: gantry init <repo-url> [dir] [--no-wiki] [--dry-run] [--json]
 
 Initialize a distinct project workspace root containing:
   <dir>/main/               canonical clone (detached HEAD, read-only)
   <dir>/worktrees/          agent worktrees directory
   <dir>/wiki/               optional <repo>.wiki.git clone
   <dir>/AGENTS.md, scripts/ scaffold files (never overwrites existing files)
-  <dir>/.agent-template/    provenance manifest with per-file SHA-256 checksums
+  <dir>/.gantry/            provenance manifest with per-file SHA-256 checksums
 
 Herdr templates (~/.config/herdr-core/templates/) are NEVER modified by init;
-run 'agent-template hc install' explicitly if needed.
+run 'gantry hc install' explicitly if needed.
 `)
 		return 0
 	}
 	if len(pos) < 1 || len(pos) > 2 {
-		return a.fail(jsonOut, "usage: agent-template init <repo-url> [dir] [--no-wiki] [--dry-run] [--json]")
+		return a.fail(jsonOut, "usage: gantry init <repo-url> [dir] [--no-wiki] [--dry-run] [--json]")
 	}
 
 	rawRepoURL := strings.TrimSpace(pos[0])
@@ -108,15 +108,15 @@ run 'agent-template hc install' explicitly if needed.
 		}
 		return a.fail(jsonOut, fmt.Sprintf(
 			"target directory %q is inside an existing git repository or metadata directory (%q). "+
-				"agent-template init creates a separate workspace root containing main/ and worktrees/, distinct from a repo clone or bare repo. "+
-				"Choose a directory outside any git repository, e.g.: agent-template init %s ../%s-work",
+				"gantry init creates a separate workspace root containing main/ and worktrees/, distinct from a repo clone or bare repo. "+
+				"Choose a directory outside any git repository, e.g.: gantry init %s ../%s-work",
 			targetAbs, gitLoc, rawRepoURL, repoHint,
 		))
 	}
 
 	// Confine all workspace filesystem operations: reject symlinks or non-directory/non-regular entries
 	// on intermediate directories, scaffold files, and the manifest path before touching disk.
-	for _, relDir := range []string{"worktrees", "docs", "scripts", ".agent-template"} {
+	for _, relDir := range []string{"worktrees", "docs", "scripts", ".gantry"} {
 		if err := ensureWorkspaceSubpathSafe(targetAbs, relDir, true); err != nil {
 			return a.fail(jsonOut, err.Error())
 		}
@@ -346,7 +346,12 @@ run 'agent-template hc install' explicitly if needed.
 	}
 
 	// Write/update provenance manifest while preserving prior managed hashes on local conflicts.
-	prior, _ := loadManifest(manifestPath)
+	// If only a legacy .agent-template/manifest.json exists, read it non-destructively (never write/remove it).
+	priorPath, priorIsLegacy := resolveManifestReadPath(targetAbs)
+	var prior *Manifest
+	if !priorIsLegacy || ensureWorkspaceSubpathSafe(targetAbs, legacyManifestRelPath, false) == nil {
+		prior, _ = loadManifest(priorPath)
+	}
 	m := &Manifest{
 		SchemaVersion:   manifestSchema,
 		ScaffoldVersion: ScaffoldVersion(),
@@ -490,10 +495,10 @@ func (a *App) printInitHuman(res initResult) {
 	fmt.Fprintln(a.Stdout, "")
 	fmt.Fprintln(a.Stdout, "Next steps:")
 	fmt.Fprintln(a.Stdout, "  1. Herdr templates were NOT modified. To install/check them explicitly, run:")
-	fmt.Fprintln(a.Stdout, "     agent-template hc install")
+	fmt.Fprintln(a.Stdout, "     gantry hc install")
 	fmt.Fprintln(a.Stdout, "     (Installing templates does not activate a role; launch via hc run ... supervisor.)")
 	fmt.Fprintf(a.Stdout, "  2. Launch supervisor from the workspace root (not main/):\n")
-	fmt.Fprintf(a.Stdout, "     agent-template supervisor launch --dir %q \"<goal>\"\n", res.ProjectDir)
+	fmt.Fprintf(a.Stdout, "     gantry supervisor launch --dir %q \"<goal>\"\n", res.ProjectDir)
 }
 
 func ternary(cond bool, a, b string) string {

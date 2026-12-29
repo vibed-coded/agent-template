@@ -18,12 +18,12 @@ type supervisorResult struct {
 
 func (a *App) runSupervisor(args []string) int {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
-		fmt.Fprint(a.Stdout, `Usage: agent-template supervisor launch [--dir <project-dir>] [--name <name>] [--json] <goal>
+		fmt.Fprint(a.Stdout, `Usage: gantry supervisor launch [--dir <project-dir>] [--name <name>] [--json] <goal>
 
 Launch the installed Herdr supervisor template in the workspace root, with a
 non-empty initial goal. The terminal survives its parent; use hc attach to view it.
 The terminal name defaults to 'supervisor' and must be 1-32 characters (a-z, 0-9, '-' or '_').
-Install templates explicitly with 'agent-template hc install' first.
+Install templates explicitly with 'gantry hc install' first.
 `)
 		if len(args) == 0 {
 			return 2
@@ -95,7 +95,7 @@ func (a *App) runSupervisorLaunch(args []string) int {
 		}
 	}
 	if !found {
-		return a.fail(jsonOut, "Herdr supervisor template not found; run `agent-template hc install` and check `hc templates`")
+		return a.fail(jsonOut, "Herdr supervisor template not found; run `gantry hc install` and check `hc templates`")
 	}
 
 	// Keep even a name beginning with '-' bound to the option, not a separate flag.

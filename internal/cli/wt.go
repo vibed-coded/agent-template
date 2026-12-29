@@ -53,7 +53,7 @@ type wtCleanResult struct {
 
 func (a *App) runWT(args []string) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
-		fmt.Fprint(a.Stdout, `Usage: agent-template wt <new|list|clean> [args]
+		fmt.Fprint(a.Stdout, `Usage: gantry wt <new|list|clean> [args]
 
 Subcommands:
   wt new [--dir <project-dir>] [--json] <type> <issue-num> <slug> [base-ref]
@@ -87,7 +87,7 @@ Subcommands:
 func (a *App) listWorktrees(projectDir string) ([]worktreeEntry, error) {
 	mainDir := filepath.Join(projectDir, "main")
 	if _, err := os.Stat(filepath.Join(mainDir, ".git")); err != nil {
-		return nil, fmt.Errorf("%s is not a git clone; run `agent-template init` first", mainDir)
+		return nil, fmt.Errorf("%s is not a git clone; run `gantry init` first", mainDir)
 	}
 	res, err := a.runGit(mainDir, "worktree", "list", "--porcelain")
 	if err != nil {
@@ -203,7 +203,7 @@ func (a *App) runWTNew(args []string) int {
 		return a.runWT([]string{"--help"})
 	}
 	if len(pos) < 3 || len(pos) > 4 {
-		return a.fail(jsonOut, "usage: agent-template wt new [--dir <project-dir>] [--json] <type> <issue-num> <slug> [base-ref]")
+		return a.fail(jsonOut, "usage: gantry wt new [--dir <project-dir>] [--json] <type> <issue-num> <slug> [base-ref]")
 	}
 
 	if _, err := a.lookPath("git"); err != nil {
@@ -285,7 +285,7 @@ func (a *App) runWTClean(args []string) int {
 		return a.fail(jsonOut, "--terminals-only and --stale are mutually exclusive")
 	}
 	if len(pos) < 1 {
-		return a.fail(jsonOut, "usage: agent-template wt clean [--dir <project-dir>] [--terminals-only | --stale] [--json] <worktree-name> [hc-terminal ...]")
+		return a.fail(jsonOut, "usage: gantry wt clean [--dir <project-dir>] [--terminals-only | --stale] [--json] <worktree-name> [hc-terminal ...]")
 	}
 	wtName := pos[0]
 	if err := validateWorktreeName(wtName); err != nil {

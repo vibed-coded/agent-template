@@ -31,7 +31,7 @@ func (a *App) runStatus(args []string) int {
 		return a.fail(jsonOut, err.Error())
 	}
 	if boolFlag(flags, "help") {
-		fmt.Fprint(a.Stdout, `Usage: agent-template status [--dir <project-dir>] [--json]
+		fmt.Fprint(a.Stdout, `Usage: gantry status [--dir <project-dir>] [--json]
 
 Show main/ health (clean + detached HEAD), active git worktrees, and live hc terminals.
 `)

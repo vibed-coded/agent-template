@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	scaffold "github.com/vibed-coded/agent-template"
+	scaffold "github.com/vibed-coded/gantry"
 )
 
 type doctorCheck struct {
@@ -35,7 +35,7 @@ func (a *App) runDoctor(args []string) int {
 		return a.fail(jsonOut, err.Error())
 	}
 	if boolFlag(flags, "help") {
-		fmt.Fprint(a.Stdout, `Usage: agent-template doctor [--dir <project-dir>] [--config-dir <path>] [--json]
+		fmt.Fprint(a.Stdout, `Usage: gantry doctor [--dir <project-dir>] [--config-dir <path>] [--json]
 
 Verify preflight tool availability (git, hc, gh, bash, python3), Herdr role templates,
 and—when run inside a project workspace root—main/ cleanliness and manifest drift.
@@ -129,14 +129,14 @@ and—when run inside a project workspace root—main/ cleanliness and manifest 
 				Name:   "herdr:templates",
 				Status: "fail",
 				Detail: fmt.Sprintf("invalid template(s) in %s (%s)", tplDir, strings.Join(parts, "; ")),
-				Hint:   "Run `agent-template hc install --force` to replace broken symlinks with embedded templates.",
+				Hint:   "Run `gantry hc install --force` to replace broken symlinks with embedded templates.",
 			})
 		} else if len(missing) > 0 {
 			add(doctorCheck{
 				Name:   "herdr:templates",
 				Status: "warn",
 				Detail: fmt.Sprintf("missing template(s) in %s: %s", tplDir, strings.Join(missing, ", ")),
-				Hint:   "Run `agent-template hc install` explicitly (note: installing templates does not activate a role).",
+				Hint:   "Run `gantry hc install` explicitly (note: installing templates does not activate a role).",
 			})
 		} else if len(symlinks) > 0 {
 			add(doctorCheck{
@@ -201,7 +201,7 @@ and—when run inside a project workspace root—main/ cleanliness and manifest 
 			add(doctorCheck{
 				Name:   "workspace:manifest",
 				Status: "info",
-				Detail: "no .agent-template/manifest.json found (pre-existing workspace; no migration required)",
+				Detail: "no .gantry/manifest.json found (pre-existing workspace; no migration required)",
 			})
 		case drift.Error != "":
 			add(doctorCheck{
@@ -217,24 +217,32 @@ and—when run inside a project workspace root—main/ cleanliness and manifest 
 			if len(drift.Missing) > 0 {
 				parts = append(parts, "missing: "+strings.Join(drift.Missing, ", "))
 			}
+			detail := "managed scaffold drift detected (" + strings.Join(parts, "; ") + ")"
+			if drift.Legacy {
+				detail = fmt.Sprintf("managed scaffold drift detected against legacy %s (%s)", drift.Path, strings.Join(parts, "; "))
+			}
 			add(doctorCheck{
 				Name:   "workspace:manifest",
 				Status: "warn",
-				Detail: "managed scaffold drift detected (" + strings.Join(parts, "; ") + ")",
-				Hint:   "Re-run `agent-template init` to backfill missing files without overwriting local edits.",
+				Detail: detail,
+				Hint:   "Re-run `gantry init` to backfill missing files without overwriting local edits.",
 			})
 		default:
+			detail := fmt.Sprintf("all managed scaffold files match %s", drift.Path)
+			if drift.Legacy {
+				detail = fmt.Sprintf("all managed scaffold files match legacy %s (read-only; next init writes .gantry/manifest.json)", drift.Path)
+			}
 			add(doctorCheck{
 				Name:   "workspace:manifest",
 				Status: "ok",
-				Detail: fmt.Sprintf("all managed scaffold files match %s", drift.Path),
+				Detail: detail,
 			})
 		}
 	} else {
 		add(doctorCheck{
 			Name:   "workspace",
 			Status: "info",
-			Detail: fmt.Sprintf("%s is not an initialized project workspace root (no main/ or .agent-template/manifest.json)", projectDir),
+			Detail: fmt.Sprintf("%s is not an initialized project workspace root (no main/, .gantry/manifest.json, or legacy .agent-template/manifest.json)", projectDir),
 			Hint:   "Run from a workspace root or pass --dir <project-dir> to check main/ and manifest drift.",
 		})
 	}
@@ -270,6 +278,9 @@ func looksLikeWorkspace(dir string) bool {
 		return true
 	}
 	if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(manifestRelPath))); err == nil {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(legacyManifestRelPath))); err == nil {
 		return true
 	}
 	return false
