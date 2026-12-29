@@ -7,3 +7,5 @@ wiki/
 .env
 .env.*
 *.log
+/coverage/
+/bin/

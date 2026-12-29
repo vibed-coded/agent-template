@@ -1,30 +1,32 @@
-.PHONY: help check-baseline check-main hc-install status wt-list
+.PHONY: help build test vet fmt-check coverage check-baseline
+
+BASE_REF ?= origin/main
+VERSION ?=
 
 help:
-	@echo "Targets:"
-	@echo "  make hc-install    Symlink hc/templates/*.md into ~/.config/herdr-core/templates/"
-	@echo "  make check-baseline  Fail if baseline documents are deleted or renamed"
-	@echo "  make check-main    Verify main/ is clean and on detached HEAD"
-	@echo "  make wt-list       List active git worktrees"
-	@echo "  make status        Show main/ status, worktrees, and live hc terminals"
-	@echo ""
-	@echo "Scripts:"
-	@echo "  ./scripts/project-init.sh <repo-url> [project-dir]"
-	@echo "  ./scripts/wt-new.sh <type> <issue-num> <slug> [base-ref]"
-	@echo "  ./scripts/wt-clean.sh <worktree-name> [hc-terminal ...]"
+	@printf '%s\n' 'Targets: build test vet fmt-check coverage check-baseline' \
+	  '  make coverage BASE_REF=origin/main  Measure changed Go source lines'
 
-hc-install:
-	@./hc/install-templates.sh
+build:
+	@mkdir -p bin
+	CGO_ENABLED=0 go build -trimpath -ldflags '$(if $(VERSION),-X github.com/vibed-coded/gantry/internal/cli.releaseVersion=$(VERSION),)' -o bin/gantry ./cmd/gantry
+
+test:
+	go test -count=1 -race -cover ./...
+
+vet:
+	go vet ./...
+
+fmt-check:
+	@files="$$(gofmt -l $$(git ls-files '*.go'))"; \
+	  if [ -n "$$files" ]; then printf 'Run gofmt on:\n%s\n' "$$files"; exit 1; fi
+
+coverage:
+	@rm -rf coverage
+	@mkdir -p coverage
+	go test -count=1 -coverpkg=./... -coverprofile=coverage/cover.out ./...
+	go run ./cmd/coverreport -base '$(BASE_REF)' -profile coverage/cover.out -out coverage
 
 check-baseline:
-	@./scripts/check-baseline.sh
-
-check-main:
-	@./scripts/check-main-clean.sh
-
-wt-list:
-	@git -C main worktree list
-
-status: check-main wt-list
-	@echo "--- hc terminals ---"
-	@hc ls --table 2>/dev/null || echo "(hc not running)"
+	./scripts/check-baseline.sh
+	./tests/check-baseline.sh

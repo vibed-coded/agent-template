@@ -24,7 +24,7 @@ A `gantry` workspace root is distinct from any regular Git clone or bare reposit
 ├── scripts/                # Workspace scripts (wt-new.sh, wt-clean.sh, check-*.sh)
 ├── .gantry/manifest.json   # Provenance manifest with SHA-256 checksums
 ├── AGENTS.md               # Workspace guardrails
-└── Makefile                # Convenience targets
+└── .gantry/manifest.json   # Scaffold provenance
 ```
 
 Key invariants:

@@ -8,7 +8,7 @@ import (
 // Assets embeds the canonical scaffold files directly from the repository root
 // so there is a single source of truth with zero duplicated copies.
 //
-//go:embed AGENTS.md Makefile .gitignore docs/COVERAGE.md
+//go:embed AGENTS.md .gitignore docs/COVERAGE.md
 //go:embed scripts/check-baseline.sh scripts/check-main-clean.sh scripts/project-init.sh scripts/wt-clean.sh scripts/wt-new.sh scripts/wt-terminals.py
 //go:embed hc/templates/implementer.md hc/templates/reviewer.md hc/templates/supervisor.md hc/templates/wiki.md
 var Assets embed.FS
@@ -27,7 +27,6 @@ type FileSpec struct {
 // ProjectFiles lists the scaffold files installed into an initialized project workspace root.
 var ProjectFiles = []FileSpec{
 	{Path: "AGENTS.md", Mode: 0o644},
-	{Path: "Makefile", Mode: 0o644},
 	{Path: ".gitignore", Mode: 0o644},
 	{Path: "docs/COVERAGE.md", Mode: 0o644},
 	{Path: "scripts/check-baseline.sh", Mode: 0o755},
