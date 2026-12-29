@@ -43,11 +43,14 @@ func (a *App) Run(args []string) int {
 		return 2
 	}
 
-	if args[0] == "--version" || args[0] == "version" {
+	printVersion := func() {
 		fmt.Fprintf(a.Stdout, "agent-template %s (%s)\n", ScaffoldVersion(), runtime.Version())
+	}
+	if args[0] == "--version" {
+		printVersion()
 		return 0
 	}
-	if args[0] == "-h" || args[0] == "--help" || args[0] == "help" && len(args) == 1 {
+	if args[0] == "-h" || args[0] == "--help" {
 		a.printUsage(a.Stdout)
 		return 0
 	}
@@ -55,11 +58,19 @@ func (a *App) Run(args []string) int {
 	root := &cobra.Command{Use: "agent-template", SilenceErrors: true, SilenceUsage: true}
 	root.SetOut(a.Stdout)
 	root.SetErr(a.Stderr)
+	root.SetHelpFunc(func(_ *cobra.Command, _ []string) { a.printUsage(a.Stdout) })
 	root.CompletionOptions.DisableDefaultCmd = true
 	leaf := func(name string, fn func([]string) int) *cobra.Command {
-		return &cobra.Command{Use: name, DisableFlagParsing: true, Run: func(_ *cobra.Command, args []string) { code = fn(args) }}
+		cmd := &cobra.Command{Use: name, DisableFlagParsing: true, Run: func(_ *cobra.Command, args []string) { code = fn(args) }}
+		cmd.SetHelpFunc(func(_ *cobra.Command, _ []string) { code = fn([]string{"--help"}) })
+		return cmd
 	}
 	root.AddCommand(leaf("init", a.runInit), leaf("doctor", a.runDoctor), leaf("status", a.runStatus))
+	version := &cobra.Command{Use: "version", Run: func(_ *cobra.Command, _ []string) { printVersion() }}
+	version.SetHelpFunc(func(_ *cobra.Command, _ []string) {
+		fmt.Fprintln(a.Stdout, "Usage: agent-template version\n\nPrint CLI and Go runtime version (also available as --version).")
+	})
+	root.AddCommand(version)
 	for _, group := range []struct {
 		name     string
 		help     func([]string) int
@@ -76,6 +87,20 @@ func (a *App) Run(args []string) int {
 		}
 		root.AddCommand(g)
 	}
+	help := &cobra.Command{
+		Use: "help [command]",
+		RunE: func(_ *cobra.Command, topics []string) error {
+			cmd, remaining, err := root.Find(topics)
+			if err != nil || len(remaining) != 0 {
+				return fmt.Errorf("unknown help topic %q; run `agent-template help` for available commands", strings.Join(topics, " "))
+			}
+			return cmd.Help()
+		},
+	}
+	help.SetHelpFunc(func(_ *cobra.Command, _ []string) {
+		fmt.Fprintln(a.Stdout, "Usage: agent-template help [command]\n\nShow help for a command or subcommand.")
+	})
+	root.SetHelpCommand(help)
 	root.SetArgs(args)
 	if err := root.Execute(); err != nil {
 		fmt.Fprintf(a.Stderr, "ERROR: %s\n", err)
@@ -120,6 +145,9 @@ Commands:
 
   version
       Print CLI and Go runtime version.
+
+  help [command]
+      Show help for a command or subcommand.
 `)
 }
 

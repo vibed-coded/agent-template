@@ -1025,6 +1025,63 @@ func TestCobraRoutingAndFlagCompatibility(t *testing.T) {
 	}
 }
 
+func TestHelpTopics(t *testing.T) {
+	h := newHarness(t)
+	for _, tc := range []struct {
+		topic    []string
+		contains string
+	}{
+		{[]string{"init"}, "init <repo-url>"},
+		{[]string{"doctor"}, "doctor [--dir"},
+		{[]string{"status"}, "status [--dir"},
+		{[]string{"hc"}, "hc install"},
+		{[]string{"hc", "install"}, "--config-dir"},
+		{[]string{"wt"}, "wt clean"},
+		{[]string{"wt", "new"}, "wt new"},
+		{[]string{"wt", "list"}, "wt list"},
+		{[]string{"wt", "clean"}, "--terminals-only"},
+		{[]string{"supervisor"}, "supervisor launch"},
+		{[]string{"supervisor", "launch"}, "--name"},
+		{[]string{"version"}, "Print CLI and Go runtime version"},
+		{[]string{"help"}, "Show help for a command or subcommand"},
+	} {
+		t.Run(strings.Join(tc.topic, "/"), func(t *testing.T) {
+			helpArgs := append([]string{"help"}, tc.topic...)
+			code, out, errOut := h.run(h.root, helpArgs...)
+			if code != 0 || errOut != "" || !strings.Contains(out, tc.contains) {
+				t.Fatalf("%v: code=%d out=%q err=%q", helpArgs, code, out, errOut)
+			}
+			directArgs := append(append([]string{}, tc.topic...), "--help")
+			directCode, directOut, directErr := h.run(h.root, directArgs...)
+			if code != directCode || out != directOut || errOut != directErr {
+				t.Fatalf("%v differs from %v: code=%d out=%q err=%q", helpArgs, directArgs, directCode, directOut, directErr)
+			}
+		})
+	}
+	for _, args := range [][]string{
+		{"help", "nonexistent"}, {"help", "wt", "nonexistent"},
+		{"help", "init", "extra"}, {"help", "version", "extra"},
+	} {
+		code, out, errOut := h.run(h.root, args...)
+		if code != 2 || out != "" || !strings.Contains(errOut, "unknown help topic") {
+			t.Errorf("%v: code=%d out=%q err=%q", args, code, out, errOut)
+		}
+	}
+	code, out, errOut := h.run(h.root, "help")
+	if code != 0 || errOut != "" || !strings.Contains(out, "Usage: agent-template <command>") {
+		t.Fatalf("help: code=%d out=%q err=%q", code, out, errOut)
+	}
+	code, out, errOut = h.run(h.root, "version")
+	if code != 0 || errOut != "" || !strings.HasPrefix(out, "agent-template ") {
+		t.Fatalf("version: code=%d out=%q err=%q", code, out, errOut)
+	}
+	versionOut := out
+	code, out, errOut = h.run(h.root, "--version")
+	if code != 0 || errOut != "" || out != versionOut {
+		t.Fatalf("--version: code=%d out=%q err=%q", code, out, errOut)
+	}
+}
+
 func TestFlagParsingAndSubcommandValidation(t *testing.T) {
 	// parseArgs edge cases
 	flags, pos, err := parseArgs([]string{"--json=true", "--dry-run=false", "--dir=/tmp/x", "--", "--not-a-flag"}, []flagDef{

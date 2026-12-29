@@ -21,20 +21,31 @@ func TestSupervisorLaunch(t *testing.T) {
 	h.saveMock(data, mockState{})
 
 	goal := "Plan safely; $(not-a-shell)"
-	code, out, errOut := h.run(h.root, "supervisor", "launch", goal, "--dir", workspace, "--name", "my-supervisor", "--json")
-	if code != 0 {
-		t.Fatalf("launch: code=%d out=%s err=%s", code, out, errOut)
-	}
-	result := readJSON[supervisorResult](t, out)
-	if !result.OK || result.Address != "t42" || result.ProjectDir != workspace {
-		t.Fatalf("unexpected result: %+v", result)
-	}
-	want := [][]string{
-		{"hc", "templates", "--json"},
-		{"hc", "run", "--json", "--bg", "--outlive-parent", "--name", "my-supervisor", "--cwd", workspace, "--", "supervisor", goal},
-	}
-	if calls := readCalls(t, log); !reflect.DeepEqual(calls, want) {
-		t.Fatalf("unexpected hc calls: got %#v want %#v", calls, want)
+	for _, name := range []string{"supervisor", "a", "--json", "team_" + strings.Repeat("9", 27)} {
+		t.Run("valid name "+name, func(t *testing.T) {
+			if err := os.Remove(log); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			args := []string{"supervisor", "launch", goal, "--dir", workspace, "--json"}
+			if name != "supervisor" {
+				args = append(args, "--name", name)
+			}
+			code, out, errOut := h.run(h.root, args...)
+			if code != 0 || errOut != "" {
+				t.Fatalf("launch: code=%d out=%s err=%s", code, out, errOut)
+			}
+			result := readJSON[supervisorResult](t, out)
+			if !result.OK || result.Address != "t42" || result.ProjectDir != workspace {
+				t.Fatalf("unexpected result: %+v", result)
+			}
+			want := [][]string{
+				{"hc", "templates", "--json"},
+				{"hc", "run", "--json", "--bg", "--outlive-parent", "--name=" + name, "--cwd", workspace, "--", "supervisor", goal},
+			}
+			if calls := readCalls(t, log); !reflect.DeepEqual(calls, want) {
+				t.Fatalf("unexpected hc calls: got %#v want %#v", calls, want)
+			}
+		})
 	}
 
 	for _, tc := range []struct {
@@ -71,10 +82,19 @@ func TestSupervisorLaunch(t *testing.T) {
 	if err := os.Remove(log); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"", "bad name", "bad\n", "UPPER", "café", "--name=other", strings.Repeat("a", 33)} {
+		code, out, errOut := h.run(h.root, "supervisor", "launch", "--json", "--dir", workspace, "--name", name, "goal")
+		if code != 1 || errOut != "" {
+			t.Fatalf("name %q: code=%d out=%q err=%q", name, code, out, errOut)
+		}
+		result := readJSON[errorEnvelope](t, out)
+		if result.OK || !strings.Contains(result.Error, "--name must be 1-32 characters") {
+			t.Errorf("name %q: unexpected result: %+v", name, result)
+		}
+	}
 	for _, args := range [][]string{
 		{"supervisor", "launch", "--dir", workspace},
 		{"supervisor", "launch", "--dir", workspace, "   "},
-		{"supervisor", "launch", "--dir", workspace, "--name", "", "goal"},
 		{"supervisor", "launch", "--dir", filepath.Join(workspace, "main"), "goal"},
 	} {
 		if code, out, errOut := h.run(h.root, args...); code == 0 {

@@ -3,8 +3,11 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 )
+
+var supervisorNamePattern = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 
 type supervisorResult struct {
 	OK         bool   `json:"ok"`
@@ -19,6 +22,7 @@ func (a *App) runSupervisor(args []string) int {
 
 Launch the installed Herdr supervisor template in the workspace root, with a
 non-empty initial goal. The terminal survives its parent; use hc attach to view it.
+The terminal name defaults to 'supervisor' and must be 1-32 characters (a-z, 0-9, '-' or '_').
 Install templates explicitly with 'agent-template hc install' first.
 `)
 		if len(args) == 0 {
@@ -50,8 +54,8 @@ func (a *App) runSupervisorLaunch(args []string) int {
 	}
 	name := "supervisor"
 	if value, ok := flags["name"]; ok {
-		if strings.TrimSpace(value) == "" {
-			return a.fail(jsonOut, "supervisor name must not be empty")
+		if !supervisorNamePattern.MatchString(value) {
+			return a.fail(jsonOut, "--name must be 1-32 characters (a-z, 0-9, '-' or '_')")
 		}
 		name = value
 	}
@@ -94,7 +98,8 @@ func (a *App) runSupervisorLaunch(args []string) int {
 		return a.fail(jsonOut, "Herdr supervisor template not found; run `agent-template hc install` and check `hc templates`")
 	}
 
-	out, err := a.runCmd(projectDir, "hc", "run", "--json", "--bg", "--outlive-parent", "--name", name, "--cwd", projectDir, "--", "supervisor", pos[0])
+	// Keep even a name beginning with '-' bound to the option, not a separate flag.
+	out, err := a.runCmd(projectDir, "hc", "run", "--json", "--bg", "--outlive-parent", "--name="+name, "--cwd", projectDir, "--", "supervisor", pos[0])
 	result := supervisorResult{ProjectDir: projectDir}
 	var launch struct {
 		Address      string `json:"address"`
