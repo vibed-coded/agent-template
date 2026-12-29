@@ -73,6 +73,19 @@ hc read supervisor --lines 80
 hc send supervisor "Approve PR #123 for merge."
 ```
 
+The experimental Go CLI can also launch the installed role from an initialized
+workspace: `agent-template supervisor launch --dir ../my-project "<project goal>"`.
+It checks that `main/` is clean and detached and that Herdr sees the supervisor
+template before starting it. If initial delivery cannot be confirmed, inspect
+the reported terminal before retrying or sending the goal again.
+
+The CLI's `hc install` copies embedded templates as regular files into Herdr's
+configuration directory; unlike the repo-managed symlinks, they survive moving
+the scaffold clone. Herdr discovers roles in its configuration directory, not
+an arbitrary project's `.agent-template/` directory. `--config-dir` only chooses
+where to copy files; it does not configure Herdr's template discovery. Project-
+local templates would require a separate discovery/configuration design.
+
 - **Why `--outlive-parent` (not `--no-parent`):** launched from a Herdr tab,
   `supervisor` and its child `impl-*` / `rev-*` terminals inherit the tab's
   `where` label and tree nesting while surviving if the launcher tab closes.
