@@ -1002,6 +1002,29 @@ func TestWTCleanExplicitNamesWithoutPythonAndMissingHelperError(t *testing.T) {
 	}
 }
 
+func TestCobraRoutingAndFlagCompatibility(t *testing.T) {
+	h := newHarness(t)
+	for _, tc := range []struct {
+		args     []string
+		code     int
+		contains string
+	}{
+		{[]string{"wt", "--help"}, 0, "wt clean"},
+		{[]string{"hc", "install", "--help"}, 0, "hc install"},
+		{[]string{"supervisor", "launch", "--help"}, 0, "supervisor launch"},
+		{[]string{"wt", "clean", "--json", "--", "--stale"}, 1, "worktree"},
+		{[]string{"init", "--json", "--bogus"}, 1, "unknown flag"},
+	} {
+		code, out, errOut := h.run(h.root, tc.args...)
+		if code != tc.code || !strings.Contains(strings.ToLower(out+errOut), strings.ToLower(tc.contains)) {
+			t.Errorf("%v: code=%d out=%q err=%q", tc.args, code, out, errOut)
+		}
+		if tc.code == 1 {
+			readJSON[errorEnvelope](t, out)
+		}
+	}
+}
+
 func TestFlagParsingAndSubcommandValidation(t *testing.T) {
 	// parseArgs edge cases
 	flags, pos, err := parseArgs([]string{"--json=true", "--dry-run=false", "--dir=/tmp/x", "--", "--not-a-flag"}, []flagDef{

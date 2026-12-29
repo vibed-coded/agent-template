@@ -11,6 +11,9 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // App encapsulates I/O and environment dependencies for the CLI.
@@ -40,30 +43,45 @@ func (a *App) Run(args []string) int {
 		return 2
 	}
 
-	switch args[0] {
-	case "-h", "--help", "help":
-		a.printUsage(a.Stdout)
-		return 0
-	case "--version", "version":
+	if args[0] == "--version" || args[0] == "version" {
 		fmt.Fprintf(a.Stdout, "agent-template %s (%s)\n", ScaffoldVersion(), runtime.Version())
 		return 0
-	case "init":
-		return a.runInit(args[1:])
-	case "hc":
-		return a.runHC(args[1:])
-	case "supervisor":
-		return a.runSupervisor(args[1:])
-	case "wt":
-		return a.runWT(args[1:])
-	case "doctor":
-		return a.runDoctor(args[1:])
-	case "status":
-		return a.runStatus(args[1:])
-	default:
-		fmt.Fprintf(a.Stderr, "ERROR: unknown command %q\n\n", args[0])
-		a.printUsage(a.Stderr)
+	}
+	if args[0] == "-h" || args[0] == "--help" || args[0] == "help" && len(args) == 1 {
+		a.printUsage(a.Stdout)
+		return 0
+	}
+	code := 0
+	root := &cobra.Command{Use: "agent-template", SilenceErrors: true, SilenceUsage: true}
+	root.SetOut(a.Stdout)
+	root.SetErr(a.Stderr)
+	root.CompletionOptions.DisableDefaultCmd = true
+	leaf := func(name string, fn func([]string) int) *cobra.Command {
+		return &cobra.Command{Use: name, DisableFlagParsing: true, Run: func(_ *cobra.Command, args []string) { code = fn(args) }}
+	}
+	root.AddCommand(leaf("init", a.runInit), leaf("doctor", a.runDoctor), leaf("status", a.runStatus))
+	for _, group := range []struct {
+		name     string
+		help     func([]string) int
+		children map[string]func([]string) int
+	}{
+		{"hc", a.runHC, map[string]func([]string) int{"install": a.runHCInstall}},
+		{"wt", a.runWT, map[string]func([]string) int{"new": a.runWTNew, "list": a.runWTList, "clean": a.runWTClean}},
+		{"supervisor", a.runSupervisor, map[string]func([]string) int{"launch": a.runSupervisorLaunch}},
+	} {
+		g := &cobra.Command{Use: group.name, Run: func(_ *cobra.Command, args []string) { code = group.help(args) }}
+		g.SetHelpFunc(func(_ *cobra.Command, _ []string) { code = group.help([]string{"--help"}) })
+		for name, fn := range group.children {
+			g.AddCommand(leaf(name, fn))
+		}
+		root.AddCommand(g)
+	}
+	root.SetArgs(args)
+	if err := root.Execute(); err != nil {
+		fmt.Fprintf(a.Stderr, "ERROR: %s\n", err)
 		return 2
 	}
+	return code
 }
 
 func (a *App) printUsage(w io.Writer) {
@@ -169,70 +187,23 @@ type flagDef struct {
 // parseArgs parses flags interspersed with positional arguments so users can write
 // flags either before or after positional arguments (e.g. `init <url> <dir> --dry-run`).
 func parseArgs(args []string, defs []flagDef) (map[string]string, []string, error) {
-	byName := make(map[string]flagDef, len(defs))
-	for _, d := range defs {
-		byName[d.name] = d
+	set := pflag.NewFlagSet("command", pflag.ContinueOnError)
+	set.SetOutput(io.Discard)
+	set.BoolP("help", "h", false, "")
+	for _, def := range defs {
+		if def.takesValue {
+			set.String(def.name, "", "")
+		} else {
+			set.Bool(def.name, false, "")
+		}
 	}
-
+	err := set.Parse(args)
 	flags := make(map[string]string)
-	var positionals []string
-	stopFlags := false
-
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if stopFlags {
-			positionals = append(positionals, arg)
-			continue
-		}
-		if arg == "--" {
-			stopFlags = true
-			continue
-		}
-		if arg == "-h" || arg == "--help" {
-			flags["help"] = "true"
-			continue
-		}
-		if !strings.HasPrefix(arg, "--") || arg == "--" {
-			if strings.HasPrefix(arg, "-") && len(arg) > 1 {
-				return nil, nil, fmt.Errorf("unknown flag %q", arg)
-			}
-			positionals = append(positionals, arg)
-			continue
-		}
-
-		trimmed := strings.TrimPrefix(arg, "--")
-		name, val, hasEq := strings.Cut(trimmed, "=")
-		def, ok := byName[name]
-		if !ok {
-			return nil, nil, fmt.Errorf("unknown flag --%s", name)
-		}
-		if !def.takesValue {
-			if hasEq {
-				switch val {
-				case "true", "1":
-					flags[name] = "true"
-				case "false", "0":
-					flags[name] = "false"
-				default:
-					return nil, nil, fmt.Errorf("invalid boolean value %q for --%s", val, name)
-				}
-			} else {
-				flags[name] = "true"
-			}
-			continue
-		}
-		if hasEq {
-			flags[name] = val
-			continue
-		}
-		if i+1 >= len(args) {
-			return nil, nil, fmt.Errorf("flag --%s requires a value", name)
-		}
-		i++
-		flags[name] = args[i]
+	set.Visit(func(flag *pflag.Flag) { flags[flag.Name] = flag.Value.String() })
+	if err != nil {
+		return flags, nil, err
 	}
-
-	return flags, positionals, nil
+	return flags, set.Args(), nil
 }
 
 func boolFlag(flags map[string]string, name string) bool {
