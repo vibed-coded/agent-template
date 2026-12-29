@@ -16,9 +16,13 @@ import (
 )
 
 type mockState struct {
-	Terminals []mockTerminal `json:"terminals"`
-	PRs       []mockPR       `json:"prs,omitempty"`
-	GHError   bool           `json:"gh_error,omitempty"`
+	Terminals             []mockTerminal `json:"terminals"`
+	PRs                   []mockPR       `json:"prs,omitempty"`
+	GHError               bool           `json:"gh_error,omitempty"`
+	MissingSupervisor     bool           `json:"missing_supervisor,omitempty"`
+	SupervisorUnsent      bool           `json:"supervisor_unsent,omitempty"`
+	SupervisorWrongRole   bool           `json:"supervisor_wrong_role,omitempty"`
+	SupervisorLaunchError bool           `json:"supervisor_launch_error,omitempty"`
 }
 
 type mockTerminal struct {
@@ -94,7 +98,29 @@ func runMockCLI(tool string, args []string) int {
 
 	switch args[0] {
 	case "templates":
-		fmt.Println("implementer\nreviewer\nsupervisor\nwiki")
+		if len(args) > 1 && args[1] == "--json" {
+			templates := []map[string]string{{"name": "implementer"}}
+			if !st.MissingSupervisor {
+				templates = append(templates, map[string]string{"name": "supervisor"})
+			}
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"templates": templates})
+		} else {
+			fmt.Println("implementer\nreviewer\nsupervisor\nwiki")
+		}
+		return 0
+	case "run":
+		if st.SupervisorLaunchError {
+			fmt.Fprintln(os.Stderr, "launch failed")
+			return 1
+		}
+		role := "supervisor"
+		if st.SupervisorWrongRole {
+			role = ""
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"address": "t42", "template": role,
+			"first_message": map[string]any{"sent": !st.SupervisorUnsent, "reason": "not ready"},
+		})
 		return 0
 	case "ls":
 		for _, a := range args {

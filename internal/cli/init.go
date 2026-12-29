@@ -493,7 +493,7 @@ func (a *App) printInitHuman(res initResult) {
 	fmt.Fprintln(a.Stdout, "     agent-template hc install")
 	fmt.Fprintln(a.Stdout, "     (Installing templates does not activate a role; launch via hc run ... supervisor.)")
 	fmt.Fprintf(a.Stdout, "  2. Launch supervisor from the workspace root (not main/):\n")
-	fmt.Fprintf(a.Stdout, "     hc run --bg --outlive-parent --name supervisor --cwd %q supervisor \"<goal>\"\n", res.ProjectDir)
+	fmt.Fprintf(a.Stdout, "     agent-template supervisor launch --dir %q \"<goal>\"\n", res.ProjectDir)
 }
 
 func ternary(cond bool, a, b string) string {

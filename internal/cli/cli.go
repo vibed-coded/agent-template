@@ -51,6 +51,8 @@ func (a *App) Run(args []string) int {
 		return a.runInit(args[1:])
 	case "hc":
 		return a.runHC(args[1:])
+	case "supervisor":
+		return a.runSupervisor(args[1:])
 	case "wt":
 		return a.runWT(args[1:])
 	case "doctor":
@@ -77,6 +79,9 @@ Commands:
       Explicitly install embedded Herdr role templates into
       ${XDG_CONFIG_HOME:-~/.config}/herdr-core/templates/ (refuses local overwrites
       unless --force is passed).
+
+  supervisor launch [--dir <project-dir>] [--name <name>] [--json] <goal>
+      Start the installed supervisor template in the workspace root with an initial goal.
 
   wt new [--dir <project-dir>] [--json] <type> <issue-num> <slug> [base-ref]
       Create a worktree via the workspace's scripts/wt-new.sh (requires git and bash).

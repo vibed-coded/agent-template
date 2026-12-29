@@ -27,6 +27,8 @@ func (a *App) runHC(args []string) int {
 
 Explicitly install embedded Herdr role templates (implementer, reviewer, supervisor, wiki)
 as regular files into ${XDG_CONFIG_HOME:-~/.config}/herdr-core/templates/.
+Herdr discovers templates in its configuration directory; --config-dir copies
+elsewhere but does not configure Herdr to discover that directory.
 Refuses to overwrite locally modified files or symlinks unless --force is passed.
 `)
 		if len(args) == 0 {
