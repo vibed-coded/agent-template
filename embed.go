@@ -13,6 +13,11 @@ import (
 //go:embed hc/templates/implementer.md hc/templates/reviewer.md hc/templates/supervisor.md hc/templates/wiki.md
 var Assets embed.FS
 
+// SkillDoc embeds the canonical agent manual printed by `gantry --skill`.
+//
+//go:embed SKILL.md
+var SkillDoc string
+
 // FileSpec describes an embedded asset and its target file mode.
 type FileSpec struct {
 	Path string

@@ -14,6 +14,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+
+	scaffold "github.com/vibed-coded/gantry"
 )
 
 // App encapsulates I/O and environment dependencies for the CLI.
@@ -48,6 +50,14 @@ func (a *App) Run(args []string) int {
 	}
 	if args[0] == "--version" {
 		printVersion()
+		return 0
+	}
+	if args[0] == "--skill" {
+		if len(args) > 1 {
+			fmt.Fprintln(a.Stderr, "ERROR: --skill is a root-only flag and takes no arguments; run `gantry --skill` or `gantry <command> --help`")
+			return 2
+		}
+		a.printSkill()
 		return 0
 	}
 	if args[0] == "-h" || args[0] == "--help" {
@@ -146,9 +156,21 @@ Commands:
   version
       Print CLI and Go runtime version.
 
+  --skill
+      Print the self-contained, version-matched Markdown agent manual to stdout
+      (root-only; use 'gantry <command> --help' for subcommand usage).
+
   help [command]
       Show help for a command or subcommand.
 `)
+}
+
+func (a *App) printSkill() {
+	doc := scaffold.SkillDoc
+	if !strings.HasSuffix(doc, "\n") {
+		doc += "\n"
+	}
+	fmt.Fprintf(a.Stdout, "%s\n---\n\nCLI version: gantry %s (%s)\n", doc, ScaffoldVersion(), runtime.Version())
 }
 
 // ScaffoldVersion returns a deterministic version identifier derived from Go build info.
