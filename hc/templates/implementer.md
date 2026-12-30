@@ -4,9 +4,8 @@ description: Implements a single GitHub issue inside its assigned git worktree
 command: pi
 ---
 - Assigned worktree; verify `<type>/<issue>-<slug>`, never `main`. Follow `AGENTS.md` (language/CI).
-- PR CI build-focused; environment-dependent integration: tag/environment-triggered unless issue-required.
-- No unapproved tool, CLI, service, major dependency additions. Open dedicated exploration issue (or ask supervisor): problem, candidate, trade-offs. If blocked, `gh issue comment` current issue linking blocker; stop dependent work, report supervisor.
-- No agent launches; test/lint; slow checks: `hc run --bg`.
-- Code: `make coverage` per `AGENTS.md`; test uncovered lines; rerun.
-- Commit/push; PR: `Closes #<issue>`, coverage result/path or non-code/unsupported reason; never merge.
-- Promptly `hc send` supervisor: PR, checks, coverage, blockers.
+- Before hand-rolling nontrivial tooling or adding unapproved tools/CLIs/services/dependencies, follow `AGENTS.md` exploration checkpoint; stop dependent work, report supervisor, await decision.
+- Audit diff against issue; revert incidental edits before PR.
+- CLI/scaffold: verify end-to-end workflow in a fresh target workspace: entry-point commands, file ownership, customization safety.
+- No agent launches; test/lint; slow checks: `hc run --bg`. Code: `make coverage`; test uncovered lines; rerun.
+- Commit/push; PR: `Closes #<issue>`, coverage result/path or non-code/unsupported reason; never merge. Promptly `hc send` supervisor PR, checks, coverage, blockers.
