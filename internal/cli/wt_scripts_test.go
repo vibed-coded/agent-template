@@ -10,35 +10,25 @@ import (
 	"testing"
 )
 
-// The former Python suite's ten cases map to the native tests as follows:
-// scoped discovery -> TestWTCleanTerminalsOnlyPreservesDirtyWorktree;
-// ambiguous metadata -> TestWTCleanAmbiguousOwnership; stale PRs ->
-// TestWTCleanStalePRStatus; dirty/clean cleanup and worktree symlinks ->
-// TestWorktreeLifecycleStatusAndScriptCompatibility; explicit names and missing
-// identity/path traversal -> TestWTCleanSafetyAndLegacyNames; missing helper ->
-// TestWTLifecycleWithoutBashPythonOrScripts (native cleanup needs no helper);
-// init/backfill -> TestInitIdempotenceNoOverwriteAndBackfill. The tests below
-// also exercise every original case against the legacy scripts while they exist.
-
-type legacyFixture struct {
+type scriptFixture struct {
 	h                   *testHarness
 	ws, path, data, log string
 }
 
-func newLegacyFixture(t *testing.T) legacyFixture {
+func newScriptFixture(t *testing.T) scriptFixture {
 	t.Helper()
 	for _, tool := range []string{"bash", "python3"} {
 		if _, err := exec.LookPath(tool); err != nil {
-			t.Skipf("legacy script tests require %s", tool)
+			t.Skipf("script tests require %s", tool)
 		}
 	}
 	h, ws, path, data, log := lifecycleWorkspace(t)
-	return legacyFixture{h, ws, path, data, log}
+	return scriptFixture{h, ws, path, data, log}
 }
 
 // Run with isolated Git configuration and explicit mock paths. Never inherit
 // Git repository overrides, or contact real hc/gh through the PATH.
-func (f legacyFixture) run(t *testing.T, script string, args ...string) (int, string, string) {
+func (f scriptFixture) run(t *testing.T, script string, args ...string) (int, string, string) {
 	t.Helper()
 	cmd := exec.Command("bash", append([]string{script}, args...)...)
 	cmd.Dir = f.ws
@@ -60,31 +50,31 @@ func (f legacyFixture) run(t *testing.T, script string, args ...string) (int, st
 	return -1, "", ""
 }
 
-func (f legacyFixture) clean(t *testing.T, args ...string) (int, string, string) {
+func (f scriptFixture) clean(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	return f.run(t, filepath.Join(f.ws, "scripts", "wt-clean.sh"), args...)
 }
 
-func (f legacyFixture) save(terms []mockTerminal, prs []mockPR, ghError bool) {
+func (f scriptFixture) save(terms []mockTerminal, prs []mockPR, ghError bool) {
 	f.h.saveMock(f.data, mockState{Terminals: terms, PRs: prs, GHError: ghError})
 }
 
-func (f legacyFixture) noMutations(t *testing.T) {
+func (f scriptFixture) noMutations(t *testing.T) {
 	t.Helper()
 	if got := mutationCalls(t, f.log); len(got) != 0 {
 		t.Fatalf("unexpected mutations: %v", got)
 	}
 }
 
-func (f legacyFixture) exists(t *testing.T) {
+func (f scriptFixture) exists(t *testing.T) {
 	t.Helper()
 	if _, err := os.Stat(f.path); err != nil {
 		t.Fatalf("worktree not preserved: %v", err)
 	}
 }
 
-func TestLegacyWTCleanScopedDiscovery(t *testing.T) {
-	f := newLegacyFixture(t)
+func TestScriptWTCleanScopedDiscovery(t *testing.T) {
+	f := newScriptFixture(t)
 	dirty := filepath.Join(f.path, "unmerged-work")
 	if err := os.WriteFile(dirty, []byte("preserve me"), 0o644); err != nil {
 		t.Fatal(err)
@@ -109,8 +99,8 @@ func TestLegacyWTCleanScopedDiscovery(t *testing.T) {
 	}
 }
 
-func TestLegacyWTCleanAmbiguousMetadata(t *testing.T) {
-	f := newLegacyFixture(t)
+func TestScriptWTCleanAmbiguousMetadata(t *testing.T) {
+	f := newScriptFixture(t)
 	for _, tc := range []struct {
 		name   string
 		change func(*mockTerminal)
@@ -133,8 +123,8 @@ func TestLegacyWTCleanAmbiguousMetadata(t *testing.T) {
 	}
 }
 
-func TestLegacyWTCleanStalePRStatus(t *testing.T) {
-	f := newLegacyFixture(t)
+func TestScriptWTCleanStalePRStatus(t *testing.T) {
+	f := newScriptFixture(t)
 	live := lifecycleTerm(f.path, "t2")
 	finished := lifecycleTerm(f.path, "t3")
 	finished.State = "finished"
@@ -176,8 +166,8 @@ func TestLegacyWTCleanStalePRStatus(t *testing.T) {
 	}
 }
 
-func TestLegacyWTCleanDirtyWorktree(t *testing.T) {
-	f := newLegacyFixture(t)
+func TestScriptWTCleanDirtyWorktree(t *testing.T) {
+	f := newScriptFixture(t)
 	f.save([]mockTerminal{lifecycleTerm(f.path, "t2")}, nil, false)
 	dirty := filepath.Join(f.path, "untracked")
 	if err := os.WriteFile(dirty, []byte("save me"), 0o644); err != nil {
@@ -192,10 +182,10 @@ func TestLegacyWTCleanDirtyWorktree(t *testing.T) {
 	}
 }
 
-func TestLegacyWTCleanRemovesWorktree(t *testing.T) {
+func TestScriptWTCleanRemovesWorktree(t *testing.T) {
 	for _, name := range []string{"discovered", "explicit without helper"} {
 		t.Run(name, func(t *testing.T) {
-			f := newLegacyFixture(t)
+			f := newScriptFixture(t)
 			term := lifecycleTerm(f.path, "t2")
 			args := []string{lifecycleName}
 			if name == "explicit without helper" {
@@ -221,8 +211,8 @@ func TestLegacyWTCleanRemovesWorktree(t *testing.T) {
 	}
 }
 
-func TestLegacyWTCleanRejectsMissingIdentityAndTraversal(t *testing.T) {
-	f := newLegacyFixture(t)
+func TestScriptWTCleanRejectsMissingIdentityAndTraversal(t *testing.T) {
+	f := newScriptFixture(t)
 	f.save([]mockTerminal{lifecycleTerm(f.path, "t2")}, nil, false)
 	f.h.env["HC_TERMINAL_ID"] = ""
 	for _, args := range [][]string{{"--terminals-only", lifecycleName}, {"../main", "t2"}} {
@@ -234,8 +224,8 @@ func TestLegacyWTCleanRejectsMissingIdentityAndTraversal(t *testing.T) {
 	}
 }
 
-func TestLegacyWTCleanMissingHelper(t *testing.T) {
-	f := newLegacyFixture(t)
+func TestScriptWTCleanMissingHelper(t *testing.T) {
+	f := newScriptFixture(t)
 	f.save([]mockTerminal{lifecycleTerm(f.path, "t2")}, nil, false)
 	if err := os.Remove(filepath.Join(f.ws, "scripts", "wt-terminals.py")); err != nil {
 		t.Fatal(err)
@@ -247,8 +237,8 @@ func TestLegacyWTCleanMissingHelper(t *testing.T) {
 	f.exists(t)
 }
 
-func TestLegacyWTCleanRejectsSymlink(t *testing.T) {
-	f := newLegacyFixture(t)
+func TestScriptWTCleanRejectsSymlink(t *testing.T) {
+	f := newScriptFixture(t)
 	f.save([]mockTerminal{lifecycleTerm(f.path, "t2")}, nil, false)
 	f.h.git(filepath.Join(f.ws, "main"), "worktree", "remove", f.path)
 	if err := os.Symlink(filepath.Join(f.ws, "main"), f.path); err != nil {
@@ -263,15 +253,15 @@ func TestLegacyWTCleanRejectsSymlink(t *testing.T) {
 	}
 }
 
-func TestLegacyProjectInitBackfillsHelperWithoutClobbering(t *testing.T) {
-	f := newLegacyFixture(t)
+func TestScriptProjectInitBackfillsHelperWithoutClobbering(t *testing.T) {
+	f := newScriptFixture(t)
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
 	init := filepath.Join(repoRoot, "scripts", "project-init.sh")
 	target := filepath.Join(f.h.root, "initialized")
-	repo := f.h.createBareRepo("init-legacy.git")
+	repo := f.h.createBareRepo("init-scripts.git")
 	runInit := func() {
 		t.Helper()
 		if code, out, errOut := f.run(t, init, repo, target); code != 0 {
