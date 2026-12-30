@@ -16,4 +16,4 @@ PR CI: fast, deterministic lint, unit tests, coverage, artifact/image build. Env
 
 ## Coverage
 
-Code: target projects provide `make coverage BASE_REF=<PR-base-ref>`, worktree-local `coverage/summary.json`, `coverage/diff.txt`; [fields/exceptions/handoff](docs/COVERAGE.md).
+Code: `make coverage` enforces `COVERAGE_MIN` for overall statement coverage; [details](docs/COVERAGE.md).

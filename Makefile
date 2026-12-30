@@ -1,11 +1,11 @@
 .PHONY: help build test vet fmt-check coverage check-baseline
 
-BASE_REF ?= origin/main
+COVERAGE_MIN ?= 80
 VERSION ?=
 
 help:
 	@printf '%s\n' 'Targets: build test vet fmt-check coverage check-baseline' \
-	  '  make coverage BASE_REF=origin/main  Measure changed Go source lines'
+	  '  make coverage [COVERAGE_MIN=80]  Run tests and enforce total coverage'
 
 build:
 	@mkdir -p bin
@@ -24,8 +24,21 @@ fmt-check:
 coverage:
 	@rm -rf coverage
 	@mkdir -p coverage
-	go test -count=1 -coverpkg=./... -coverprofile=coverage/cover.out ./...
-	go run ./cmd/coverreport -base '$(BASE_REF)' -profile coverage/cover.out -out coverage
+	go test -count=1 -race -coverprofile=coverage/coverage.out ./...
+	@report="$$(go tool cover -func=coverage/coverage.out)" && \
+	  printf '%s\n' "$$report" && \
+	  printf '%s\n' "$$report" | awk -v minimum='$(COVERAGE_MIN)' ' \
+	    $$1 == "total:" { total = $$3; sub(/%$$/, "", total) } \
+	    END { \
+	      if (minimum !~ /^[0-9]+([.][0-9]+)?$$/ || minimum + 0 > 100) { \
+	        print "COVERAGE_MIN must be a number from 0 to 100"; exit 1 \
+	      } \
+	      if (total == "") { print "Coverage total not found"; exit 1 } \
+	      if (total + 0 < minimum + 0) { \
+	        printf "Total coverage %s%% is below required %s%%\n", total, minimum; exit 1 \
+	      } \
+	      printf "Total coverage %s%% meets required %s%%\n", total, minimum \
+	    }'
 
 check-baseline:
 	./scripts/check-baseline.sh

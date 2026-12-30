@@ -174,12 +174,10 @@ manifest, and leaves the legacy directory untouched.
 
 Follow [AGENTS.md](AGENTS.md) and the [coverage contract](docs/COVERAGE.md).
 In a source checkout, `make build`, `make test`, `make vet`, `make fmt-check`,
-`make coverage BASE_REF=origin/main`, and `make check-baseline` run local checks.
-Coverage reports exclude test files and non-Go files; stage new files before
-previewing changed-line coverage. Because Go coverage does not instrument
-package-level variable initializers, the report fails if one changes rather
-than silently omitting it. The `bin/` and `coverage/` directories are
-worktree-local build artifacts.
+`make coverage`, and `make check-baseline` run local checks. Coverage runs all
+Go tests with the race detector, prints the standard function report, and
+enforces the `COVERAGE_MIN` overall statement-coverage threshold. The `bin/`
+and `coverage/` directories are worktree-local build artifacts.
 For prompt changes, aim for no more than 160 words in `AGENTS.md` and 110
 words per role template (including frontmatter); explain exceptions in the PR
 rather than dropping safeguards to meet the budget.
