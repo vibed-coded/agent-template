@@ -185,8 +185,9 @@ not copied into initialized target workspaces):
   `make coverage COVERAGE_MIN=85`; CI uses the repository default).
 - **Build artifacts:** `bin/` and `coverage/` are worktree-local build and
   coverage directories ignored in this repository's root `.gitignore`. The
-  workspace scaffold uses [`scaffold/.gitignore`](scaffold/.gitignore), which
-  contains only workspace-pattern defaults.
+  workspace scaffold uses [`scaffold/AGENTS.md`](scaffold/AGENTS.md) and
+  [`scaffold/.gitignore`](scaffold/.gitignore), which contain only generic
+  workspace-pattern defaults.
 - **Baseline manifest:** [docs/BASELINE.md](docs/BASELINE.md) lists files
   protected from deletion or renaming. Changes require an explicit issue
   requirement and PR explanation; verify with `make check-baseline`.

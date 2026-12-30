@@ -71,7 +71,7 @@ func (a *App) runHCInstall(args []string) int {
 	plans := make([]filePlan, 0, len(scaffold.HerdrTemplates))
 	var conflicts []string
 	for _, spec := range scaffold.HerdrTemplates {
-		content, err := fs.ReadFile(scaffold.Assets, spec.Path)
+		content, err := fs.ReadFile(scaffold.Assets, spec.SourcePath())
 		if err != nil {
 			return a.fail(jsonOut, fmt.Sprintf("read embedded template %s: %v", spec.Path, err))
 		}

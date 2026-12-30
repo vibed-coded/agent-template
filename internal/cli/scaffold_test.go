@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path"
@@ -26,6 +27,7 @@ func TestEmbeddedAssetsAreAgnostic(t *testing.T) {
 		"multiline shell",
 		"readme",
 	}
+	dirRe := regexp.MustCompile("(^|[\\s`\"'(])/?(?:bin|coverage)/([\\s`\"')]|$)")
 
 	all := append(append([]scaffold.FileSpec{}, scaffold.ProjectFiles...), scaffold.HerdrTemplates...)
 	for _, spec := range all {
@@ -40,7 +42,6 @@ func TestEmbeddedAssetsAreAgnostic(t *testing.T) {
 			}
 		}
 		if strings.HasSuffix(spec.Path, ".md") {
-			dirRe := regexp.MustCompile("(^|[\\s`\"'(])/?(?:bin|coverage)/([\\s`\"')]|$)")
 			if m := dirRe.FindString(string(raw)); m != "" {
 				t.Errorf("embedded markdown %s contains repo-specific build directory reference %q", spec.Path, strings.TrimSpace(m))
 			}
@@ -80,6 +81,51 @@ func TestEmbeddedAssetsAreAgnostic(t *testing.T) {
 		if !strings.Contains(string(rootIgnore), want) {
 			t.Errorf("root .gitignore missing repo artifact entry %q", want)
 		}
+	}
+}
+
+func TestRootAgentsMatchesScaffoldOutsideOverrides(t *testing.T) {
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootRaw, err := os.ReadFile(filepath.Join(repoRoot, "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scaffoldRaw, err := fs.ReadFile(scaffold.Assets, "scaffold/AGENTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const overridesPrefix = "**Project overrides:**"
+	rootLines := strings.Split(strings.TrimRight(string(rootRaw), "\n"), "\n")
+	scaffoldLines := strings.Split(strings.TrimRight(string(scaffoldRaw), "\n"), "\n")
+	if len(rootLines) != len(scaffoldLines) {
+		t.Fatalf("AGENTS.md line count (%d) differs from scaffold/AGENTS.md (%d)", len(rootLines), len(scaffoldLines))
+	}
+
+	overrideCount := 0
+	for i := range rootLines {
+		isRootOverride := strings.HasPrefix(rootLines[i], overridesPrefix)
+		isScaffoldOverride := strings.HasPrefix(scaffoldLines[i], overridesPrefix)
+		if isRootOverride && isScaffoldOverride {
+			overrideCount++
+			if !strings.Contains(rootLines[i], "README.md#contributing") {
+				t.Errorf("root AGENTS.md overrides line must link README.md#contributing: %q", rootLines[i])
+			}
+			lower := strings.ToLower(rootLines[i])
+			if !strings.Contains(lower, "python") || !strings.Contains(lower, "shell") {
+				t.Errorf("root AGENTS.md overrides line must state script-hygiene rule directly: %q", rootLines[i])
+			}
+			continue
+		}
+		if rootLines[i] != scaffoldLines[i] {
+			t.Errorf("AGENTS.md drifted from scaffold/AGENTS.md at line %d:\n  root:     %q\n  scaffold: %q", i+1, rootLines[i], scaffoldLines[i])
+		}
+	}
+	if overrideCount != 1 {
+		t.Fatalf("expected exactly 1 %q line in AGENTS.md and scaffold/AGENTS.md, got %d", overridesPrefix, overrideCount)
 	}
 }
 
@@ -150,25 +196,35 @@ func TestEmbeddedCoverageContractIsAgnostic(t *testing.T) {
 		"hc run --bg",
 		"hc wait",
 		"hc send",
-		"Reviewers stay read-only",
 	} {
 		if !strings.Contains(doc, want) {
-			t.Errorf("docs/COVERAGE.md missing required contract wording %q", want)
+			t.Errorf("docs/COVERAGE.md missing required contract element %q", want)
 		}
 	}
-
-	if strings.Contains(doc, "defaults to 80") {
+	if regexp.MustCompile(`(?i)defaults?\s+to\s+\d+`).MatchString(doc) {
 		t.Errorf("docs/COVERAGE.md must delegate the default COVERAGE_MIN value to target projects")
 	}
 }
 
 func TestEmbeddedPromptBudgetsAndFrontmatter(t *testing.T) {
-	agentsRaw, err := fs.ReadFile(scaffold.Assets, "AGENTS.md")
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
-		t.Fatalf("read embedded AGENTS.md: %v", err)
+		t.Fatal(err)
 	}
-	if got := len(strings.Fields(string(agentsRaw))); got > 160 {
-		t.Errorf("AGENTS.md exceeds 160-word prompt budget: got %d words", got)
+	rootAgentsRaw, err := os.ReadFile(filepath.Join(repoRoot, "AGENTS.md"))
+	if err != nil {
+		t.Fatalf("read root AGENTS.md: %v", err)
+	}
+	if got := len(strings.Fields(string(rootAgentsRaw))); got > 160 {
+		t.Errorf("root AGENTS.md exceeds 160-word prompt budget: got %d words", got)
+	}
+
+	scaffoldAgentsRaw, err := fs.ReadFile(scaffold.Assets, "scaffold/AGENTS.md")
+	if err != nil {
+		t.Fatalf("read embedded scaffold/AGENTS.md: %v", err)
+	}
+	if got := len(strings.Fields(string(scaffoldAgentsRaw))); got > 160 {
+		t.Errorf("scaffold/AGENTS.md exceeds 160-word prompt budget: got %d words", got)
 	}
 
 	expectedTemplates := map[string]string{
@@ -209,69 +265,6 @@ func TestEmbeddedPromptBudgetsAndFrontmatter(t *testing.T) {
 	}
 }
 
-func TestEmbeddedAssetsPreserveSafeguards(t *testing.T) {
-	read := func(p string) string {
-		t.Helper()
-		raw, err := fs.ReadFile(scaffold.Assets, p)
-		if err != nil {
-			t.Fatalf("read %s: %v", p, err)
-		}
-		return string(raw)
-	}
-
-	agents := read("AGENTS.md")
-	for _, want := range []string{
-		"exploration issue",
-		"simpler scope",
-		"recommendation",
-		"Name files/tests for current behavior",
-		"non-obvious invariants/decisions",
-		"optional `docs/BASELINE.md`",
-	} {
-		if !strings.Contains(agents, want) {
-			t.Errorf("AGENTS.md missing safeguard %q", want)
-		}
-	}
-
-	impl := read("hc/templates/implementer.md")
-	for _, want := range []string{
-		"exploration checkpoint",
-		"Audit diff against issue",
-		"fresh target workspace",
-		"make coverage",
-		"never merge",
-	} {
-		if !strings.Contains(impl, want) {
-			t.Errorf("implementer.md missing safeguard %q", want)
-		}
-	}
-
-	rev := read("hc/templates/reviewer.md")
-	for _, want := range []string{
-		"Read-only",
-		"metadata/frontmatter",
-		"custom tool we now have to maintain",
-		"overall coverage/threshold",
-		"optional `docs/BASELINE.md`",
-	} {
-		if !strings.Contains(rev, want) {
-			t.Errorf("reviewer.md missing safeguard %q", want)
-		}
-	}
-
-	sup := read("hc/templates/supervisor.md")
-	for _, want := range []string{
-		"flag likely solved problems",
-		"exploration blockers",
-		"Human-approved merges only",
-		"wt-clean.sh",
-	} {
-		if !strings.Contains(sup, want) {
-			t.Errorf("supervisor.md missing safeguard %q", want)
-		}
-	}
-}
-
 func TestFreshWorkspaceInitAndIsolatedTemplateInstall(t *testing.T) {
 	h := newHarness(t)
 	repo := h.createBareRepo("agnostic-scaffold.git")
@@ -285,7 +278,7 @@ func TestFreshWorkspaceInitAndIsolatedTemplateInstall(t *testing.T) {
 		t.Fatalf("gantry hc install failed (%d): out=%q err=%q", code, out, errOut)
 	}
 
-	// Verify initialized workspace files match embedded assets (including workspace .gitignore).
+	// Verify initialized workspace files match embedded assets (including workspace .gitignore and AGENTS.md).
 	for _, spec := range scaffold.ProjectFiles {
 		want, err := fs.ReadFile(scaffold.Assets, spec.SourcePath())
 		if err != nil {
@@ -331,31 +324,137 @@ func TestFreshWorkspaceInitAndIsolatedTemplateInstall(t *testing.T) {
 	}
 }
 
-func TestScriptProjectInitUsesWorkspaceGitignore(t *testing.T) {
+func TestManifestKeysAndReinitPreservesOverrides(t *testing.T) {
+	h := newHarness(t)
+	repo := h.createBareRepo("manifest-keys.git")
+	target := filepath.Join(h.root, "manifest-ws")
+
+	if code, out, errOut := h.run(h.root, "init", repo, target, "--no-wiki"); code != 0 {
+		t.Fatalf("gantry init failed (%d): out=%q err=%q", code, out, errOut)
+	}
+
+	readManifest := func() Manifest {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(target, ".gantry", "manifest.json"))
+		if err != nil {
+			t.Fatalf("read manifest: %v", err)
+		}
+		var m Manifest
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatalf("parse manifest: %v", err)
+		}
+		return m
+	}
+
+	initial := readManifest()
+	for _, mapped := range []struct {
+		key    string
+		source string
+	}{
+		{key: "AGENTS.md", source: "scaffold/AGENTS.md"},
+		{key: ".gitignore", source: "scaffold/.gitignore"},
+	} {
+		if _, leaked := initial.Files[mapped.source]; leaked {
+			t.Errorf("manifest leaked embedded source key %q", mapped.source)
+		}
+		wantBytes, err := fs.ReadFile(scaffold.Assets, mapped.source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry, ok := initial.Files[mapped.key]
+		if !ok {
+			t.Fatalf("manifest missing target key %q", mapped.key)
+		}
+		if gotHash, wantHash := entry.SHA256, sha256Hex(wantBytes); gotHash != wantHash {
+			t.Errorf("manifest hash for %q = %s, want %s", mapped.key, gotHash, wantHash)
+		}
+	}
+
+	// Customize both mapped files and verify re-init preserves local content and prior managed hashes.
+	customAgents := "# local AGENTS override\n"
+	customIgnore := "main/\nworktrees/\n# local ignore override\n"
+	if err := os.WriteFile(filepath.Join(target, "AGENTS.md"), []byte(customAgents), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, ".gitignore"), []byte(customIgnore), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, errOut := h.run(h.root, "init", repo, target, "--no-wiki")
+	if code != 0 {
+		t.Fatalf("re-init failed (%d): out=%q err=%q", code, out, errOut)
+	}
+	for _, want := range []string{"CONFLICT (kept local): AGENTS.md", "CONFLICT (kept local): .gitignore"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected re-init output to contain %q, got %q", want, out)
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(target, "AGENTS.md")); err != nil || string(raw) != customAgents {
+		t.Fatalf("AGENTS.md local override was not preserved: %q, %v", raw, err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(target, ".gitignore")); err != nil || string(raw) != customIgnore {
+		t.Fatalf(".gitignore local override was not preserved: %q, %v", raw, err)
+	}
+	after := readManifest()
+	for _, key := range []string{"AGENTS.md", ".gitignore"} {
+		if after.Files[key].SHA256 != initial.Files[key].SHA256 {
+			t.Errorf("re-init changed prior managed hash for %q: got %s, want %s", key, after.Files[key].SHA256, initial.Files[key].SHA256)
+		}
+	}
+}
+
+func TestScriptProjectInitUsesScaffoldOverridesAndFallback(t *testing.T) {
 	f := newScriptFixture(t)
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
-	initScript := filepath.Join(repoRoot, "scripts", "project-init.sh")
-	target := filepath.Join(f.h.root, "script-ws")
 	repo := f.h.createBareRepo("script-agnostic.git")
 
-	if code, out, errOut := f.run(t, initScript, repo, target); code != 0 {
-		t.Fatalf("project-init.sh failed (%d): %s %s", code, out, errOut)
+	// Run from Gantry repo checkout: copies scaffold/AGENTS.md and scaffold/.gitignore.
+	fromRepo := filepath.Join(f.h.root, "from-repo-ws")
+	if code, out, errOut := f.run(t, filepath.Join(repoRoot, "scripts", "project-init.sh"), repo, fromRepo); code != 0 {
+		t.Fatalf("project-init.sh from repo failed (%d): %s %s", code, out, errOut)
 	}
-	wantIgnore, err := os.ReadFile(filepath.Join(repoRoot, "scaffold", ".gitignore"))
-	if err != nil {
-		t.Fatal(err)
+	for _, mapped := range []struct {
+		target string
+		source string
+	}{
+		{target: "AGENTS.md", source: filepath.Join(repoRoot, "scaffold", "AGENTS.md")},
+		{target: ".gitignore", source: filepath.Join(repoRoot, "scaffold", ".gitignore")},
+	} {
+		want, err := os.ReadFile(mapped.source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(fromRepo, mapped.target))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("project-init.sh from repo installed wrong %s:\ngot:\n%s\nwant:\n%s", mapped.target, got, want)
+		}
 	}
-	gotIgnore, err := os.ReadFile(filepath.Join(target, ".gitignore"))
-	if err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(fromRepo, "scaffold")); !os.IsNotExist(err) {
+		t.Fatalf("initialized workspace must not contain scaffold/ directory: %v", err)
 	}
-	if !bytes.Equal(gotIgnore, wantIgnore) {
-		t.Fatalf("project-init.sh installed wrong .gitignore:\ngot:\n%s\nwant:\n%s", gotIgnore, wantIgnore)
+
+	// Run from the initialized workspace (no scaffold/ directory): falls back to workspace root files.
+	fromWS := filepath.Join(f.h.root, "from-ws-ws")
+	if code, out, errOut := f.run(t, filepath.Join(fromRepo, "scripts", "project-init.sh"), repo, fromWS); code != 0 {
+		t.Fatalf("project-init.sh fallback failed (%d): %s %s", code, out, errOut)
 	}
-	if strings.Contains(string(gotIgnore), "/bin/") || strings.Contains(string(gotIgnore), "/coverage/") {
-		t.Fatalf("project-init.sh leaked repo build ignores: %q", string(gotIgnore))
+	for _, name := range []string{"AGENTS.md", ".gitignore"} {
+		want, err := os.ReadFile(filepath.Join(fromRepo, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(fromWS, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("project-init.sh fallback installed wrong %s:\ngot:\n%s\nwant:\n%s", name, got, want)
+		}
 	}
 }

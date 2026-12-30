@@ -25,7 +25,11 @@ TARGET_ABS="$(cd "$TARGET_DIR" && pwd)"
 
 # Copy scaffold files when initializing a separate target directory
 if [[ "$TARGET_ABS" != "$TEMPLATE_ROOT" ]]; then
-  cp -n "$TEMPLATE_ROOT/AGENTS.md" "$TARGET_ABS/AGENTS.md" 2>/dev/null || true
+  agents_src="$TEMPLATE_ROOT/AGENTS.md"
+  if [[ -f "$TEMPLATE_ROOT/scaffold/AGENTS.md" ]]; then
+    agents_src="$TEMPLATE_ROOT/scaffold/AGENTS.md"
+  fi
+  cp -n "$agents_src" "$TARGET_ABS/AGENTS.md" 2>/dev/null || true
   gitignore_src="$TEMPLATE_ROOT/.gitignore"
   if [[ -f "$TEMPLATE_ROOT/scaffold/.gitignore" ]]; then
     gitignore_src="$TEMPLATE_ROOT/scaffold/.gitignore"
