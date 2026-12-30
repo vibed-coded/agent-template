@@ -494,9 +494,25 @@ func TestInitIdempotenceNoOverwriteAndBackfill(t *testing.T) {
 		}
 	}
 
+	// The discovery helper is backfilled with the original content if missing.
+	helperPath := filepath.Join(target, "scripts", "wt-terminals.py")
+	helperBefore, err := os.ReadFile(helperPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(helperPath); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = h.run(h.root, "init", repo, target, "--json")
+	if code != 0 {
+		t.Fatalf("init helper backfill failed (%d): %s %s", code, out, errOut)
+	}
+	if helperAfter, err := os.ReadFile(helperPath); err != nil || !bytes.Equal(helperAfter, helperBefore) {
+		t.Fatalf("helper not backfilled with original content: %v", err)
+	}
+
 	// 3. Local edit preserved and reported as conflict; missing file backfilled
 	agentsPath := filepath.Join(target, "AGENTS.md")
-	helperPath := filepath.Join(target, "scripts", "wt-terminals.py")
 	covPath := filepath.Join(target, "docs", "COVERAGE.md")
 	if err := os.WriteFile(agentsPath, []byte("# local agents\n"), 0o644); err != nil {
 		t.Fatal(err)
