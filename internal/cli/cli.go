@@ -173,8 +173,14 @@ func (a *App) printSkill() {
 	fmt.Fprintf(a.Stdout, "%s\n---\n\nCLI version: gantry %s (%s)\n", doc, ScaffoldVersion(), runtime.Version())
 }
 
-// ScaffoldVersion returns a deterministic version identifier derived from Go build info.
+// releaseVersion is set by release builds with -ldflags -X.
+var releaseVersion string
+
+// ScaffoldVersion returns the release version, module version, or development identifier.
 func ScaffoldVersion() string {
+	if releaseVersion != "" {
+		return releaseVersion
+	}
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return "0.1.0-dev"

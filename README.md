@@ -33,7 +33,6 @@ clone. Run the supervisor and workspace commands from the root, never inside
 ├── docs/COVERAGE.md            # coverage contract
 ├── .gitignore
 ├── AGENTS.md
-├── Makefile
 └── .gantry/manifest.json       # scaffold provenance
 ```
 
@@ -53,17 +52,43 @@ The gantry source repository is separate from this workspace layout. Its
 renaming; [role templates](hc/templates/) are installed separately, not copied
 into the workspace.
 
+## Install
+
+With Go (see [go.mod](go.mod) for the required version):
+
+```sh
+go install github.com/vibed-coded/gantry/cmd/gantry@latest
+# Or replace latest with a release tag, e.g. @v1.0.0.
+# Add GOBIN (or GOPATH/bin if GOBIN is unset) to PATH.
+```
+
+Alternatively, download `gantry_<os>_<arch>` and `SHA256SUMS` from the
+[GitHub Release](https://github.com/vibed-coded/gantry/releases) for your tag.
+Binaries are available for Linux and macOS (`darwin`) on `amd64` and `arm64`.
+For example, from the directory containing the downloaded files:
+
+```sh
+# On Linux amd64:
+grep '  gantry_linux_amd64$' SHA256SUMS | sha256sum -c -
+# On macOS arm64, use instead:
+# grep '  gantry_darwin_arm64$' SHA256SUMS | shasum -a 256 -c -
+mkdir -p ~/.local/bin
+install -m 0755 gantry_linux_amd64 ~/.local/bin/gantry # ensure ~/.local/bin is on PATH
+```
+
+Select the file for your platform and check that its checksum reports `OK`.
+Release builds report their tag in `gantry version`. A non-release build uses
+the Go module version when available; otherwise it reports `0.1.0-dev`, with
+an abbreviated Git revision and optional `-dirty` suffix when available.
+
 ## Quick start
 
 On the host that will run the agents, install Git, Herdr (`hc`), and GitHub CLI
 (`gh`), and authenticate for the target repo. The bundled templates run `pi`;
-make sure it and its runtime are on Herdr’s `PATH`. To build from source, use
-Go (see [go.mod](go.mod) for the version).
+make sure it and its runtime are on Herdr’s `PATH`.
 
 ```bash
-# From the gantry source checkout, install into your Go bin directory.
-go install ./cmd/gantry
-# Ensure GOBIN (or GOPATH/bin when GOBIN is unset) is on PATH.
+# 1. Install gantry using one of the methods above.
 
 # 2. Install Herdr role templates explicitly (copies embedded templates as
 #    regular files; installing does not activate a role)
@@ -135,8 +160,10 @@ gantry wt clean feat-123-example
 The bundled [workspace scripts](scripts/) remain available for existing
 workflows (including the bundled supervisor template). `scripts/project-init.sh`,
 `scripts/wt-new.sh`, and `scripts/wt-clean.sh` still require Bash; cleanup
-with label discovery or `--stale` also requires Python 3. In the source checkout,
-`make hc-install` remains a symlink-based alternative to the CLI template install.
+with label discovery or `--stale` also requires Python 3. New workspaces do
+not include the source repository's Go-specific Makefile; use `gantry status`,
+`gantry wt list`, and `gantry hc install` instead of the old workspace make
+targets. Existing workspace files are not removed or overwritten.
 
 New workspaces use `.gantry/manifest.json`. If it is absent, `gantry doctor`
 can read `.agent-template/manifest.json`. Re-running `gantry init` preserves
@@ -146,6 +173,11 @@ manifest, and leaves the legacy directory untouched.
 ## Contributing
 
 Follow [AGENTS.md](AGENTS.md) and the [coverage contract](docs/COVERAGE.md).
+In a source checkout, `make build`, `make test`, `make vet`, `make fmt-check`,
+`make coverage`, and `make check-baseline` run local checks. Coverage runs all
+Go tests with the race detector, prints the standard function report, and
+enforces the `COVERAGE_MIN` overall statement-coverage threshold. The `bin/`
+and `coverage/` directories are worktree-local build artifacts.
 For prompt changes, aim for no more than 160 words in `AGENTS.md` and 110
 words per role template (including frontmatter); explain exceptions in the PR
 rather than dropping safeguards to meet the budget.

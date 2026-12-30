@@ -397,6 +397,31 @@ func TestEmbeddedAssetsMatchCanonicalRootFiles(t *testing.T) {
 	}
 }
 
+func TestInjectedVersionAndWorkspaceMakefile(t *testing.T) {
+	old := releaseVersion
+	t.Cleanup(func() { releaseVersion = old })
+	releaseVersion = "v9.8.7"
+	h := newHarness(t)
+	for _, args := range [][]string{{"version"}, {"--version"}, {"--skill"}} {
+		code, out, errOut := h.run(h.root, args...)
+		if code != 0 || !strings.Contains(out, "gantry v9.8.7") {
+			t.Fatalf("%v: code=%d out=%q err=%q", args, code, out, errOut)
+		}
+	}
+	releaseVersion = ""
+	if got := ScaffoldVersion(); got == "" || got == "v9.8.7" {
+		t.Fatalf("invalid development fallback: %q", got)
+	}
+	repo := h.createBareRepo("workspace-makefile.git")
+	target := filepath.Join(h.root, "workspace-makefile")
+	if code, out, errOut := h.run(h.root, "init", repo, target, "--no-wiki"); code != 0 {
+		t.Fatalf("init: code=%d out=%q err=%q", code, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(target, "Makefile")); !os.IsNotExist(err) {
+		t.Fatalf("source Makefile should not be copied into workspace: %v", err)
+	}
+}
+
 func TestTopLevelUsageAndVersion(t *testing.T) {
 	h := newHarness(t)
 	if code, _, _ := h.run(h.root); code != 2 {

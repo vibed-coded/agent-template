@@ -1,30 +1,45 @@
-.PHONY: help check-baseline check-main hc-install status wt-list
+.PHONY: help build test vet fmt-check coverage check-baseline
+
+COVERAGE_MIN ?= 80
+VERSION ?=
 
 help:
-	@echo "Targets:"
-	@echo "  make hc-install    Symlink hc/templates/*.md into ~/.config/herdr-core/templates/"
-	@echo "  make check-baseline  Fail if baseline documents are deleted or renamed"
-	@echo "  make check-main    Verify main/ is clean and on detached HEAD"
-	@echo "  make wt-list       List active git worktrees"
-	@echo "  make status        Show main/ status, worktrees, and live hc terminals"
-	@echo ""
-	@echo "Scripts:"
-	@echo "  ./scripts/project-init.sh <repo-url> [project-dir]"
-	@echo "  ./scripts/wt-new.sh <type> <issue-num> <slug> [base-ref]"
-	@echo "  ./scripts/wt-clean.sh <worktree-name> [hc-terminal ...]"
+	@printf '%s\n' 'Targets: build test vet fmt-check coverage check-baseline' \
+	  '  make coverage [COVERAGE_MIN=80]  Run tests and enforce total coverage'
 
-hc-install:
-	@./hc/install-templates.sh
+build:
+	@mkdir -p bin
+	CGO_ENABLED=0 go build -trimpath -ldflags '$(if $(VERSION),-X github.com/vibed-coded/gantry/internal/cli.releaseVersion=$(VERSION),)' -o bin/gantry ./cmd/gantry
+
+test:
+	go test -count=1 -race -cover ./...
+
+vet:
+	go vet ./...
+
+fmt-check:
+	@files="$$(gofmt -l $$(git ls-files '*.go'))"; \
+	  if [ -n "$$files" ]; then printf 'Run gofmt on:\n%s\n' "$$files"; exit 1; fi
+
+coverage:
+	@rm -rf coverage
+	@mkdir -p coverage
+	go test -count=1 -race -coverprofile=coverage/coverage.out ./...
+	@report="$$(go tool cover -func=coverage/coverage.out)" && \
+	  printf '%s\n' "$$report" && \
+	  printf '%s\n' "$$report" | awk -v minimum='$(COVERAGE_MIN)' ' \
+	    $$1 == "total:" { total = $$3; sub(/%$$/, "", total) } \
+	    END { \
+	      if (minimum !~ /^[0-9]+([.][0-9]+)?$$/ || minimum + 0 > 100) { \
+	        print "COVERAGE_MIN must be a number from 0 to 100"; exit 1 \
+	      } \
+	      if (total == "") { print "Coverage total not found"; exit 1 } \
+	      if (total + 0 < minimum + 0) { \
+	        printf "Total coverage %s%% is below required %s%%\n", total, minimum; exit 1 \
+	      } \
+	      printf "Total coverage %s%% meets required %s%%\n", total, minimum \
+	    }'
 
 check-baseline:
-	@./scripts/check-baseline.sh
-
-check-main:
-	@./scripts/check-main-clean.sh
-
-wt-list:
-	@git -C main worktree list
-
-status: check-main wt-list
-	@echo "--- hc terminals ---"
-	@hc ls --table 2>/dev/null || echo "(hc not running)"
+	./scripts/check-baseline.sh
+	./tests/check-baseline.sh
