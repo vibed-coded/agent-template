@@ -132,7 +132,7 @@ run 'gantry hc install' explicitly if needed.
 		if err := ensureWorkspaceSubpathSafe(targetAbs, spec.Path, false); err != nil {
 			return a.fail(jsonOut, err.Error())
 		}
-		content, err := fs.ReadFile(scaffold.Assets, spec.Path)
+		content, err := fs.ReadFile(scaffold.Assets, spec.SourcePath())
 		if err != nil {
 			return a.fail(jsonOut, fmt.Sprintf("read embedded asset %s: %v", spec.Path, err))
 		}

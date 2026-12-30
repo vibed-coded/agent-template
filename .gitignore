@@ -7,5 +7,6 @@ wiki/
 .env
 .env.*
 *.log
+# Gantry repository build and coverage artifacts
 /coverage/
 /bin/

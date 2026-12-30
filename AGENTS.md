@@ -3,8 +3,7 @@
 - Assigned worktree only; wiki in `wiki/`; never modify fetch-only detached `main/`.
 - One writer/worktree; supervisor authorizes delegation. Branch `<type>/<issue>-<slug>`; no `main` pushes or shared-branch force-pushes.
 - Track issues; comment progress/blockers. PR: `Closes #<issue>`; implementers never merge; reviewers read-only.
-- Baseline deletions/renames (`docs/BASELINE.md`): explicit issue requirement plus PR explanation.
-- No embedded Python in shell scripts or multiline shell in Python files; invoke standalone scripts directly.
+- If present, baseline deletions/renames (optional `docs/BASELINE.md`): explicit issue requirement plus PR explanation.
 - Before adding unapproved tools/CLIs, services, major dependencies or hand-rolling nontrivial replacements, stop; open a dedicated exploration issue (problem, candidates, trade-offs, simpler scope, recommendation), link blocker in issue comments; await decision.
 - Name files/tests for current behavior; comments explain non-obvious invariants/decisions, not completed migrations.
 - Test/lint; promptly `hc send` `$HC_SUPERVISOR_ID` results/blockers; link logs/reviews, no dumps.
@@ -13,7 +12,7 @@
 
 PR CI: fast, deterministic lint, unit tests, coverage, artifact/image builds. Environment-dependent integration: tag/environment-triggered unless explicitly issue-required.
 
-**Project overrides:** Specify PR checks, integration triggers, exceptions.
+**Project overrides:** Specify PR checks, integration triggers, exceptions, and optional repo docs (language/script rules, prompt budgets).
 
 ## Coverage
 
