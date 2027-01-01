@@ -35,14 +35,17 @@ func sortedTemplateRoles() []string {
 	return roles
 }
 
-// validateTemplateCommand checks that a configured agent command is non-empty and single-line.
+// validateTemplateCommand checks that a configured agent command is non-empty,
+// single-line, and free of control characters or Unicode line/paragraph separators.
 func validateTemplateCommand(cmd string) (string, error) {
+	for _, r := range cmd {
+		if r == '\r' || r == '\n' || r == '\u2028' || r == '\u2029' || unicode.IsControl(r) {
+			return "", fmt.Errorf("agent command must be a single line without control characters")
+		}
+	}
 	trimmed := strings.TrimSpace(cmd)
 	if trimmed == "" {
 		return "", fmt.Errorf("agent command must not be empty")
-	}
-	if strings.ContainsAny(trimmed, "\r\n") {
-		return "", fmt.Errorf("agent command must be a single line")
 	}
 	return trimmed, nil
 }
@@ -86,6 +89,11 @@ func formatYAMLCommand(cmd string) string {
 
 func needsYAMLQuote(s string) bool {
 	if s == "" {
+		return true
+	}
+	// Quote YAML null and boolean plain scalars so they stay strings.
+	switch strings.ToLower(s) {
+	case "~", "true", "false", "null":
 		return true
 	}
 	if s[0] == ' ' || s[len(s)-1] == ' ' || s[len(s)-1] == ':' {
@@ -179,7 +187,20 @@ func unquoteYAMLValue(raw string) (string, error) {
 			return "", fmt.Errorf("unterminated single-quoted string")
 		}
 		inner := raw[1 : len(raw)-1]
-		return strings.ReplaceAll(inner, "''", "'"), nil
+		var b strings.Builder
+		b.Grow(len(inner))
+		for i := 0; i < len(inner); i++ {
+			if inner[i] != '\'' {
+				b.WriteByte(inner[i])
+				continue
+			}
+			if i+1 >= len(inner) || inner[i+1] != '\'' {
+				return "", fmt.Errorf("unescaped single quote in single-quoted string")
+			}
+			b.WriteByte('\'')
+			i++
+		}
+		return b.String(), nil
 	}
 	return raw, nil
 }

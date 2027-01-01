@@ -22,6 +22,12 @@ func TestRenderAndParseTemplateCommand(t *testing.T) {
 		{"comma in args", "claude --allowedTools Read,Grep", `command: "claude --allowedTools Read,Grep"`},
 		{"PATH wrapper", `PATH="/opt/bin:$PATH" exec pi --flag`, `command: "PATH=\"/opt/bin:$PATH\" exec pi --flag"`},
 		{"colon space", "wrapper --note foo: bar", `command: "wrapper --note foo: bar"`},
+		{"yaml tilde", "~", `command: "~"`},
+		{"yaml true", "true", `command: "true"`},
+		{"yaml TRUE", "TRUE", `command: "TRUE"`},
+		{"yaml false", "false", `command: "false"`},
+		{"yaml null", "null", `command: "null"`},
+		{"yaml Null", "Null", `command: "Null"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rendered, err := renderTemplateCommand(base, tc.cmd)
@@ -63,6 +69,16 @@ func TestRenderAndParseTemplateCommand(t *testing.T) {
 	if _, _, err := parseTemplateCommand([]byte("---\ncommand: \"unterminated\n---\nbody\n")); err == nil {
 		t.Errorf("expected error for invalid double-quoted YAML scalar")
 	}
+	for _, badSingle := range [][]byte{
+		[]byte("---\ncommand: 'unterminated\n---\nbody\n"),
+		[]byte("---\ncommand: 'it's'\n---\nbody\n"),
+		[]byte("---\ncommand: 'odd'''quotes'\n---\nbody\n"),
+		[]byte("---\ncommand: 'trailing''\n---\nbody\n"),
+	} {
+		if _, _, err := parseTemplateCommand(badSingle); err == nil {
+			t.Errorf("expected error for invalid single-quoted YAML scalar %q", string(badSingle))
+		}
+	}
 }
 
 func TestParseRoleCommandFlagsAndValidation(t *testing.T) {
@@ -88,11 +104,23 @@ func TestParseRoleCommandFlagsAndValidation(t *testing.T) {
 			t.Errorf("expected error for %v", bad)
 		}
 	}
-	if _, err := validateTemplateCommand("  "); err == nil {
-		t.Error("expected empty command error")
-	}
-	if _, err := validateTemplateCommand("a\rb"); err == nil {
-		t.Error("expected multiline command error")
+	for _, bad := range []string{
+		"  ",
+		"\nclaude",
+		"claude\n",
+		"\rclaude",
+		"claude\r",
+		"a\rb",
+		"claude\x00",
+		"claude\x07",
+		"claude\x1b[31m",
+		"claude\x7f",
+		"claude\u2028next",
+		"claude\u2029next",
+	} {
+		if _, err := validateTemplateCommand(bad); err == nil {
+			t.Errorf("expected validateTemplateCommand error for %q", bad)
+		}
 	}
 }
 
