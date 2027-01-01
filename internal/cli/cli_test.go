@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -59,12 +60,10 @@ func TestMockCLIHelper(t *testing.T) {
 	}
 	tool := os.Args[idx+1]
 	args := os.Args[idx+2:]
-	os.Exit(runMockCLI(tool, args))
+	os.Exit(runMockCLI(tool, args, os.Getenv("MOCK_DATA"), os.Getenv("MOCK_LOG"), os.Stdout, os.Stderr))
 }
 
-func runMockCLI(tool string, args []string) int {
-	dataPath := os.Getenv("MOCK_DATA")
-	logPath := os.Getenv("MOCK_LOG")
+func runMockCLI(tool string, args []string, dataPath, logPath string, stdout, stderr io.Writer) int {
 
 	if logPath != "" {
 		entry := append([]string{tool}, args...)
@@ -88,7 +87,7 @@ func runMockCLI(tool string, args []string) int {
 		if st.PRs == nil {
 			st.PRs = []mockPR{}
 		}
-		_ = json.NewEncoder(os.Stdout).Encode(st.PRs)
+		_ = json.NewEncoder(stdout).Encode(st.PRs)
 		return 0
 	}
 
@@ -103,21 +102,21 @@ func runMockCLI(tool string, args []string) int {
 			if !st.MissingSupervisor {
 				templates = append(templates, map[string]string{"name": "supervisor"})
 			}
-			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"templates": templates})
+			_ = json.NewEncoder(stdout).Encode(map[string]any{"templates": templates})
 		} else {
-			fmt.Println("implementer\nreviewer\nsupervisor\nwiki")
+			fmt.Fprintln(stdout, "implementer\nreviewer\nsupervisor\nwiki")
 		}
 		return 0
 	case "run":
 		if st.SupervisorLaunchError {
-			fmt.Fprintln(os.Stderr, "launch failed")
+			fmt.Fprintln(stderr, "launch failed")
 			return 1
 		}
 		role := "supervisor"
 		if st.SupervisorWrongRole {
 			role = ""
 		}
-		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+		_ = json.NewEncoder(stdout).Encode(map[string]any{
 			"address": "t42", "template": role,
 			"first_message": map[string]any{"sent": !st.SupervisorUnsent, "reason": "not ready"},
 		})
@@ -125,13 +124,13 @@ func runMockCLI(tool string, args []string) int {
 	case "ls":
 		for _, a := range args {
 			if a == "--table" {
-				fmt.Println("ADDRESS\tSTATE\tROLE")
+				fmt.Fprintln(stdout, "ADDRESS\tSTATE\tROLE")
 				for _, term := range st.Terminals {
 					role := term.Labels["role"]
 					if role == "" {
 						role = "-"
 					}
-					fmt.Printf("%s\t%s\t%s\n", term.Address, term.State, role)
+					fmt.Fprintf(stdout, "%s\t%s\t%s\n", term.Address, term.State, role)
 				}
 				return 0
 			}
@@ -169,7 +168,7 @@ func runMockCLI(tool string, args []string) int {
 				State:   term.State,
 			})
 		}
-		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"terminals": out})
+		_ = json.NewEncoder(stdout).Encode(map[string]any{"terminals": out})
 		return 0
 	case "get":
 		addr := args[len(args)-1]
@@ -178,7 +177,7 @@ func runMockCLI(tool string, args []string) int {
 				if term.Labels == nil {
 					term.Labels = map[string]string{}
 				}
-				_ = json.NewEncoder(os.Stdout).Encode(term)
+				_ = json.NewEncoder(stdout).Encode(term)
 				return 0
 			}
 		}
@@ -212,13 +211,14 @@ func runMockCLI(tool string, args []string) int {
 }
 
 type testHarness struct {
-	t         *testing.T
-	root      string
-	binDir    string
-	xdgConfig string
-	xdgState  string
-	homeDir   string
-	env       map[string]string
+	t           *testing.T
+	root        string
+	binDir      string
+	xdgConfig   string
+	xdgState    string
+	homeDir     string
+	env         map[string]string
+	runExternal func(dir, name string, args ...string) (cmdResult, error)
 }
 
 func newHarness(t *testing.T) *testHarness {
@@ -254,11 +254,12 @@ func (h *testHarness) run(cwd string, args ...string) (int, string, string) {
 	h.t.Helper()
 	var stdout, stderr bytes.Buffer
 	app := &App{
-		Stdout: &stdout,
-		Stderr: &stderr,
-		Getenv: func(k string) string { return h.env[k] },
-		Getwd:  func() (string, error) { return cwd, nil },
-		Now:    func() time.Time { return time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC) },
+		Stdout:      &stdout,
+		Stderr:      &stderr,
+		Getenv:      func(k string) string { return h.env[k] },
+		Getwd:       func() (string, error) { return cwd, nil },
+		Now:         func() time.Time { return time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC) },
+		runExternal: h.runExternal,
 	}
 	code := app.Run(args)
 	return code, stdout.String(), stderr.String()
@@ -318,8 +319,15 @@ func (h *testHarness) installMockHCAndGH(mockDataPath, mockLogPath string) {
 			h.t.Fatalf("write wrapper %s: %v", dest, err)
 		}
 	}
-	h.t.Setenv("MOCK_DATA", mockDataPath)
-	h.t.Setenv("MOCK_LOG", mockLogPath)
+	h.runExternal = func(dir, name string, args ...string) (cmdResult, error) {
+		var stdout, stderr bytes.Buffer
+		code := runMockCLI(name, args, mockDataPath, mockLogPath, &stdout, &stderr)
+		result := cmdResult{Stdout: stdout.String(), Stderr: stderr.String(), ExitCode: code}
+		if code != 0 {
+			return result, fmt.Errorf("%s exited with status %d", name, code)
+		}
+		return result, nil
+	}
 }
 
 func (h *testHarness) saveMock(path string, st mockState) {

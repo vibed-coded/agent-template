@@ -92,24 +92,17 @@ func TestWTCleanAmbiguousOwnership(t *testing.T) {
 func TestWTCleanRechecksOwnershipBeforeRetiring(t *testing.T) {
 	h, ws, path, data, log := lifecycleWorkspace(t)
 	h.saveMock(data, mockState{Terminals: []mockTerminal{lifecycleTerm(path, "t2")}})
-	shim := filepath.Join(h.binDir, "hc")
-	original := shim + "-original"
-	if err := os.Rename(shim, original); err != nil {
-		t.Fatal(err)
-	}
 	// Simulate a terminal whose get response changes after discovery.
-	wrapper := `#!/bin/sh
-if [ "$1" = get ]; then
-    if [ -f "$MOCK_DATA.seen" ]; then
-        printf '%s\n' '{"address":"t2","state":"finished","labels":{"owner":"t9"}}'
-        exit 0
-    fi
-    : > "$MOCK_DATA.seen"
-fi
-exec "$0-original" "$@"
-`
-	if err := os.WriteFile(shim, []byte(wrapper), 0o755); err != nil {
-		t.Fatal(err)
+	run := h.runExternal
+	gets := 0
+	h.runExternal = func(dir, name string, args ...string) (cmdResult, error) {
+		if name == "hc" && len(args) > 0 && args[0] == "get" {
+			gets++
+			if gets > 1 {
+				return cmdResult{Stdout: `{"address":"t2","state":"finished","labels":{"owner":"t9"}}`}, nil
+			}
+		}
+		return run(dir, name, args...)
 	}
 	if code, out, _ := h.run(ws, "wt", "clean", "--json", lifecycleName); code == 0 || !strings.Contains(out, "changed since discovery") {
 		t.Fatalf("expected ownership recheck failure, got (%d) %s", code, out)

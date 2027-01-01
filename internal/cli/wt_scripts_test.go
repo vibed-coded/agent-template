@@ -1,3 +1,5 @@
+//go:build integration
+
 package cli
 
 import (
@@ -35,7 +37,7 @@ func (f scriptFixture) run(t *testing.T, script string, args ...string) (int, st
 	cmd.Env = []string{
 		"PATH=" + f.h.env["PATH"], "HOME=" + f.h.homeDir,
 		"HC_TERMINAL_ID=" + f.h.env["HC_TERMINAL_ID"], "MOCK_DATA=" + f.data, "MOCK_LOG=" + f.log,
-		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GORACE=atexit_sleep_ms=0",
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -73,7 +75,7 @@ func (f scriptFixture) exists(t *testing.T) {
 	}
 }
 
-func TestScriptWTCleanScopedDiscovery(t *testing.T) {
+func TestIntegrationScriptWTCleanScopedDiscovery(t *testing.T) {
 	f := newScriptFixture(t)
 	dirty := filepath.Join(f.path, "unmerged-work")
 	if err := os.WriteFile(dirty, []byte("preserve me"), 0o644); err != nil {
@@ -99,7 +101,7 @@ func TestScriptWTCleanScopedDiscovery(t *testing.T) {
 	}
 }
 
-func TestScriptWTCleanAmbiguousMetadata(t *testing.T) {
+func TestIntegrationScriptWTCleanAmbiguousMetadata(t *testing.T) {
 	f := newScriptFixture(t)
 	for _, tc := range []struct {
 		name   string
@@ -123,7 +125,7 @@ func TestScriptWTCleanAmbiguousMetadata(t *testing.T) {
 	}
 }
 
-func TestScriptWTCleanStalePRStatus(t *testing.T) {
+func TestIntegrationScriptWTCleanStalePRStatus(t *testing.T) {
 	f := newScriptFixture(t)
 	live := lifecycleTerm(f.path, "t2")
 	finished := lifecycleTerm(f.path, "t3")
@@ -166,7 +168,7 @@ func TestScriptWTCleanStalePRStatus(t *testing.T) {
 	}
 }
 
-func TestScriptWTCleanDirtyWorktree(t *testing.T) {
+func TestIntegrationScriptWTCleanDirtyWorktree(t *testing.T) {
 	f := newScriptFixture(t)
 	f.save([]mockTerminal{lifecycleTerm(f.path, "t2")}, nil, false)
 	dirty := filepath.Join(f.path, "untracked")
@@ -182,7 +184,7 @@ func TestScriptWTCleanDirtyWorktree(t *testing.T) {
 	}
 }
 
-func TestScriptWTCleanRemovesWorktree(t *testing.T) {
+func TestIntegrationScriptWTCleanRemovesWorktree(t *testing.T) {
 	for _, name := range []string{"discovered", "explicit without helper"} {
 		t.Run(name, func(t *testing.T) {
 			f := newScriptFixture(t)
@@ -211,7 +213,7 @@ func TestScriptWTCleanRemovesWorktree(t *testing.T) {
 	}
 }
 
-func TestScriptWTCleanRejectsMissingIdentityAndTraversal(t *testing.T) {
+func TestIntegrationScriptWTCleanRejectsMissingIdentityAndTraversal(t *testing.T) {
 	f := newScriptFixture(t)
 	f.save([]mockTerminal{lifecycleTerm(f.path, "t2")}, nil, false)
 	f.h.env["HC_TERMINAL_ID"] = ""
@@ -224,7 +226,7 @@ func TestScriptWTCleanRejectsMissingIdentityAndTraversal(t *testing.T) {
 	}
 }
 
-func TestScriptWTCleanMissingHelper(t *testing.T) {
+func TestIntegrationScriptWTCleanMissingHelper(t *testing.T) {
 	f := newScriptFixture(t)
 	f.save([]mockTerminal{lifecycleTerm(f.path, "t2")}, nil, false)
 	if err := os.Remove(filepath.Join(f.ws, "scripts", "wt-terminals.py")); err != nil {
@@ -237,7 +239,7 @@ func TestScriptWTCleanMissingHelper(t *testing.T) {
 	f.exists(t)
 }
 
-func TestScriptWTCleanRejectsSymlink(t *testing.T) {
+func TestIntegrationScriptWTCleanRejectsSymlink(t *testing.T) {
 	f := newScriptFixture(t)
 	f.save([]mockTerminal{lifecycleTerm(f.path, "t2")}, nil, false)
 	f.h.git(filepath.Join(f.ws, "main"), "worktree", "remove", f.path)
@@ -253,7 +255,7 @@ func TestScriptWTCleanRejectsSymlink(t *testing.T) {
 	}
 }
 
-func TestScriptProjectInitBackfillsHelperWithoutClobbering(t *testing.T) {
+func TestIntegrationScriptProjectInitBackfillsHelperWithoutClobbering(t *testing.T) {
 	f := newScriptFixture(t)
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {

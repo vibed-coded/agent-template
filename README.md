@@ -183,6 +183,11 @@ not copied into initialized target workspaces):
   `TestIntegration` name prefix, and run via `make test-integration` (and in a
   separate PR CI step). `make vet` checks both untagged and `integration`-tagged
   code.
+- Script compatibility tests also run in the integration step: their real Bash/Python
+  processes use mock `hc`/`gh` executables and retain the race detector's normal
+  shutdown delay. This keeps `make test` fast but makes the PR integration step
+  slower. The native decision tests instead use in-process command fakes; Git
+  and workspace operations still run locally.
 - **Go coverage:** `make coverage` recreates `coverage/`, runs
   `go test -count=1 -race -coverprofile=coverage/coverage.out ./...` and
   `go tool cover -func=coverage/coverage.out`, and fails when total statement
@@ -203,3 +208,43 @@ not copied into initialized target workspaces):
 - **Prompt budgets:** Aim for no more than 160 words in `AGENTS.md` and 110
   words per role template (including frontmatter); explain exceptions in the
   PR rather than dropping safeguards to meet the budget.
+
+### External-tool tests
+
+Normal PR CI uses deterministic fakes and local Git; it needs neither credentials
+nor external services. `make test-integration` remains a separate PR step and
+includes the scaffold and script cases. Both `make test` and `make coverage` use
+`-race` with the standard Go race settings. To compare revisions locally, use the
+same machine, Go version, caches and load, unset `GORACE`, and record the output
+and wall time of `/usr/bin/time -p make test` and `/usr/bin/time -p make coverage`
+on each revision; measurements are not portable performance guarantees.
+
+To exercise Gantry cleanup against a real Herdr Core on Linux, install an
+approved `hc` and `sleep`, then run:
+
+```sh
+GANTRY_TEST_REAL_HC=1 go test -count=1 -race -tags=realhc -run '^TestRealHC' -v ./internal/cli
+```
+
+The test creates a unique session and temporary HOME, XDG paths and config,
+launches non-agent sleep processes with `hc run --label`, checks list/get
+responses and Gantry's scoped cleanup, then stops only that isolated core. It
+does not exercise `hc label`, `gantry status`, or `gantry doctor`. It skips without the opt-in or
+prerequisites. It does not install templates or use an LLM. This test is not in
+PR CI because `hc` is not provisioned there.
+
+Real GitHub PR lookup is not covered by CI. To check it manually, explicitly
+obtain authorization for a disposable test repository and use a least-privilege,
+read-only token with pull-request read access. In a temporary local clone of
+that repository, create or arrange known open and closed PRs with distinct head
+branches using the repository's authorized process. With that clone as `main/`
+in a disposable Gantry workspace, and only isolated Herdr terminals owned by a
+supervisor in that session, run `gantry wt clean --stale <worktree-name>` for
+those branches. Check that closed/merged PRs appear, open PRs do not, and fork
+heads are ignored; the command is read-only. Do not use production repositories
+or credentials. This manual plan is not an executed integration test.
+
+For future providers (see #46), add fast contract and failure tests around the
+small command seam, including arguments, malformed output and ownership safety;
+add opt-in isolated real-tool tests only for selected interoperability contracts.
+Do not assume the current seam defines the future provider architecture.
