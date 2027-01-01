@@ -60,10 +60,12 @@ gantry update [--dir <project-dir>] [--dry-run] [--json]
 ### Install Herdr role templates (explicit)
 
 ```sh
-gantry hc install [--config-dir <path>] [--force] [--dry-run] [--json]
+gantry hc install [--config-dir <path>] [--command <cmd>] [--role-command <role=cmd>] [--force] [--dry-run] [--json]
 ```
 
 - Explicitly installs embedded Herdr role templates (`implementer`, `reviewer`, `supervisor`, `wiki`) as regular files into `${XDG_CONFIG_HOME:-~/.config}/herdr-core/templates/`.
+- Gantry is agent-harness agnostic: pass `--command <cmd>` for a default harness (e.g. `pi`, `claude`, `codex`, `opencode`, `aider`) and repeatable `--role-command <role=cmd>` to mix harnesses across roles.
+- Harness caveats: when wrapping `PATH` in `command:`, use `exec` (e.g. `PATH="...:$PATH" exec <agent-command>`); when using `codex`, include `--no-daemon` so commands execute inside `hc`; pass any harness-specific read-only flags for `reviewer` via `--role-command`.
 - Refuses to overwrite locally modified files or symlinks unless `--force` is passed.
 - Installing templates does not activate a role; launch explicitly via `gantry supervisor launch` or `hc run`.
 - `--config-dir` writes elsewhere for inspection/testing, but does not configure Herdr to discover that path.
@@ -104,7 +106,7 @@ gantry help [command]
 
 - `check-main-clean`: Returns 1 for a missing clone or dirty `main/`, 2 for an attached branch, and 0 only for a clean, detached clone.
 - `check-baseline`: Run in a source repository. Detects deletion or renaming of backtick-quoted paths from `docs/BASELINE.md` in both `BASE_REF` (default `origin/main`) and the working tree. `ALLOW_BASELINE_CHANGES=1` downgrades detected changes to a warning for authorized PRs.
-- `doctor`: Checks `git`, `hc`, and `gh` availability, Herdr templates, `hc templates` responsiveness, and (inside a workspace root) `main/` cleanliness and `.gantry/manifest.json` drift.
+- `doctor`: Checks `git`, `hc`, and `gh` availability, Herdr templates, configured agent command(s) in installed templates, `hc templates` responsiveness, and (inside a workspace root) `main/` cleanliness and `.gantry/manifest.json` drift.
 - `status`: Shows `main/` health, active worktrees, and live `hc` terminals.
 - `version` (also `--version`): Prints CLI and Go runtime version.
 

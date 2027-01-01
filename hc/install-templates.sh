@@ -15,9 +15,10 @@ done
 
 echo ""
 echo "Installed templates. Verify with: hc templates"
-echo "Note: Installing templates does not activate a role (plain pi is not a supervisor)."
+echo "Note: Installing templates does not activate a role (starting an agent outside a template is not a supervisor)."
 echo "      Launch from an initialized project root with:"
 echo "      hc run --bg --outlive-parent --name supervisor --cwd \"\$PWD\" supervisor \"<goal>\""
-echo "      Edit 'command:' in $SRC_DIR/*.md to match your preferred harness/model."
-echo "      If wrapping PATH in 'command:', use 'exec' (e.g. PATH=\"...\" exec pi)."
+echo "      Set 'command:' in $SRC_DIR/*.md (or use 'gantry hc install --command <cmd> [--role-command <role=cmd>]')"
+echo "      for your Herdr-supported harness (e.g. pi, claude, codex, opencode, aider)."
+echo "      If wrapping PATH in 'command:', use 'exec' (e.g. PATH=\"...\" exec <agent-command>)."
 echo "      If using codex, include --no-daemon so commands execute inside hc."

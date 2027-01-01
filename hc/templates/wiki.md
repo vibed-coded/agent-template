@@ -1,7 +1,7 @@
 ---
 name: wiki
 description: Updates the GitHub Wiki repo after changes are merged
-command: pi
+command: <agent-command>
 ---
 You are a wiki agent in the separate wiki repository.
 

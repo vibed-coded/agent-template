@@ -6,27 +6,31 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 
 	scaffold "github.com/vibed-coded/gantry"
 )
 
 type hcInstallResult struct {
-	OK                bool       `json:"ok"`
-	DryRun            bool       `json:"dry_run"`
-	Force             bool       `json:"force"`
-	ConfigDir         string     `json:"config_dir"`
-	Files             []filePlan `json:"files"`
-	Conflicts         []string   `json:"conflicts,omitempty"`
-	StateManifestPath string     `json:"state_manifest_path,omitempty"`
-	Error             string     `json:"error,omitempty"`
+	OK                bool              `json:"ok"`
+	DryRun            bool              `json:"dry_run"`
+	Force             bool              `json:"force"`
+	ConfigDir         string            `json:"config_dir"`
+	Commands          map[string]string `json:"commands,omitempty"`
+	Files             []filePlan        `json:"files"`
+	Conflicts         []string          `json:"conflicts,omitempty"`
+	StateManifestPath string            `json:"state_manifest_path,omitempty"`
+	Error             string            `json:"error,omitempty"`
 }
 
 func (a *App) runHC(args []string) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
-		fmt.Fprint(a.Stdout, `Usage: gantry hc install [--config-dir <path>] [--force] [--dry-run] [--json]
+		fmt.Fprint(a.Stdout, `Usage: gantry hc install [--config-dir <path>] [--command <cmd>] [--role-command <role=cmd>] [--force] [--dry-run] [--json]
 
 Explicitly install embedded Herdr role templates (implementer, reviewer, supervisor, wiki)
 as regular files into ${XDG_CONFIG_HOME:-~/.config}/herdr-core/templates/.
+Use --command to set the default agent command for all roles and repeatable
+--role-command <role=cmd> to override individual roles (e.g. pi, claude, codex --no-daemon).
 Herdr discovers templates in its configuration directory; --config-dir copies
 elsewhere but does not configure Herdr to discover that directory.
 Refuses to overwrite locally modified files or symlinks unless --force is passed.
@@ -43,8 +47,10 @@ Refuses to overwrite locally modified files or symlinks unless --force is passed
 }
 
 func (a *App) runHCInstall(args []string) int {
-	flags, pos, err := parseArgs(args, []flagDef{
+	flags, multiFlags, pos, err := parseArgsMulti(args, []flagDef{
 		{name: "config-dir", takesValue: true},
+		{name: "command", takesValue: true},
+		{name: "role-command", takesValue: true, repeatable: true},
 		{name: "force", takesValue: false},
 		{name: "dry-run", takesValue: false},
 		{name: "json", takesValue: false},
@@ -60,6 +66,21 @@ func (a *App) runHCInstall(args []string) int {
 		return a.fail(jsonOut, "hc install takes no positional arguments")
 	}
 
+	var defaultCmd string
+	hasDefaultCmd := false
+	if rawCmd, ok := flags["command"]; ok {
+		validated, err := validateTemplateCommand(rawCmd)
+		if err != nil {
+			return a.fail(jsonOut, fmt.Sprintf("invalid --command: %v", err))
+		}
+		defaultCmd = validated
+		hasDefaultCmd = true
+	}
+	roleCmds, err := parseRoleCommandFlags(multiFlags["role-command"])
+	if err != nil {
+		return a.fail(jsonOut, err.Error())
+	}
+
 	force := boolFlag(flags, "force")
 	dryRun := boolFlag(flags, "dry-run")
 
@@ -67,6 +88,12 @@ func (a *App) runHCInstall(args []string) int {
 	if err != nil {
 		return a.fail(jsonOut, err.Error())
 	}
+
+	var resolvedCmds map[string]string
+	if hasDefaultCmd || len(roleCmds) > 0 {
+		resolvedCmds = make(map[string]string, len(scaffold.HerdrTemplates))
+	}
+	hasPlaceholder := false
 
 	plans := make([]filePlan, 0, len(scaffold.HerdrTemplates))
 	var conflicts []string
@@ -76,6 +103,30 @@ func (a *App) runHCInstall(args []string) int {
 			return a.fail(jsonOut, fmt.Sprintf("read embedded template %s: %v", spec.Path, err))
 		}
 		name := path.Base(spec.Path)
+		role := strings.TrimSuffix(name, ".md")
+		if cmd, ok := roleCmds[role]; ok {
+			content, err = renderTemplateCommand(content, cmd)
+			if err != nil {
+				return a.fail(jsonOut, fmt.Sprintf("render template %s: %v", spec.Path, err))
+			}
+			resolvedCmds[role] = cmd
+		} else if hasDefaultCmd {
+			content, err = renderTemplateCommand(content, defaultCmd)
+			if err != nil {
+				return a.fail(jsonOut, fmt.Sprintf("render template %s: %v", spec.Path, err))
+			}
+			resolvedCmds[role] = defaultCmd
+		} else {
+			if cmd, found, parseErr := parseTemplateCommand(content); parseErr == nil && found && cmd == placeholderTemplateCommand {
+				hasPlaceholder = true
+			}
+			if resolvedCmds != nil {
+				if cmd, found, parseErr := parseTemplateCommand(content); parseErr == nil && found {
+					resolvedCmds[role] = cmd
+				}
+			}
+		}
+
 		dest := filepath.Join(destDir, name)
 		embeddedHash := sha256Hex(content)
 		fp := filePlan{
@@ -127,6 +178,7 @@ func (a *App) runHCInstall(args []string) int {
 		DryRun:    dryRun,
 		Force:     force,
 		ConfigDir: destDir,
+		Commands:  resolvedCmds,
 		Files:     plans,
 		Conflicts: conflicts,
 	}
@@ -207,11 +259,17 @@ func (a *App) runHCInstall(args []string) int {
 	}
 	fmt.Fprintln(a.Stdout, "")
 	fmt.Fprintln(a.Stdout, "Installed templates. Verify with: hc templates")
-	fmt.Fprintln(a.Stdout, "Note: Installing templates does not activate a role (plain pi is not a supervisor).")
+	fmt.Fprintln(a.Stdout, "Note: Installing templates does not activate a role (starting an agent outside a template is not a supervisor).")
 	fmt.Fprintln(a.Stdout, "      Launch from an initialized project root with:")
 	fmt.Fprintln(a.Stdout, "      hc run --bg --outlive-parent --name supervisor --cwd \"$PWD\" supervisor \"<goal>\"")
-	fmt.Fprintf(a.Stdout, "      Edit 'command:' in %s/*.md to match your preferred harness/model.\n", destDir)
-	fmt.Fprintln(a.Stdout, "      If wrapping PATH in 'command:', use 'exec' (e.g. PATH=\"...\" exec pi).")
+	if hasPlaceholder {
+		fmt.Fprintf(a.Stdout, "      Action required: one or more templates still use '%s'.\n", placeholderTemplateCommand)
+		fmt.Fprintf(a.Stdout, "      Re-run with --command <cmd> [--role-command <role=cmd>] --force, or edit 'command:' in %s/*.md.\n", destDir)
+	} else {
+		fmt.Fprintf(a.Stdout, "      To change harnesses later, re-run with --command <cmd> [--role-command <role=cmd>] --force or edit %s/*.md.\n", destDir)
+	}
+	fmt.Fprintln(a.Stdout, "      Examples of Herdr-supported harnesses: pi, claude, codex, opencode, aider.")
+	fmt.Fprintln(a.Stdout, "      If wrapping PATH in 'command:', use 'exec' (e.g. PATH=\"...\" exec <agent-command>).")
 	fmt.Fprintln(a.Stdout, "      If using codex, include --no-daemon so commands execute inside hc.")
 	return 0
 }

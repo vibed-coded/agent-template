@@ -1,7 +1,7 @@
 ---
 name: implementer
 description: Implements a single GitHub issue inside its assigned git worktree
-command: pi
+command: <agent-command>
 ---
 - Assigned worktree; verify `<type>/<issue>-<slug>`, never `main`. Follow `AGENTS.md` (language/CI).
 - Before hand-rolling nontrivial tooling or adding unapproved tools/CLIs/services/dependencies, follow `AGENTS.md` exploration checkpoint; stop dependent work, report supervisor, await decision.
