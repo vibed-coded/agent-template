@@ -12,7 +12,7 @@
 
 PR CI: fast, deterministic lint, unit tests, coverage, artifact/image builds. Environment-dependent integration: tag/environment-triggered unless explicitly issue-required.
 
-**Project overrides:** No embedded Python in shell or multiline shell in Python; checks, coverage, budgets: [Contributing](README.md#contributing).
+**Project overrides:** No embedded Python in shell or multiline shell in Python; comment regexes; checks, coverage, budgets: [Contributing](README.md#contributing).
 
 ## Coverage
 

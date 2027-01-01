@@ -1,11 +1,12 @@
-.PHONY: help build test vet fmt-check coverage check-baseline
+.PHONY: help build test test-integration vet fmt-check coverage check-baseline
 
 COVERAGE_MIN ?= 80
 VERSION ?=
 
 help:
-	@printf '%s\n' 'Targets: build test vet fmt-check coverage check-baseline' \
-	  '  make coverage [COVERAGE_MIN=80]  Run tests and enforce total coverage'
+	@printf '%s\n' 'Targets: build test test-integration vet fmt-check coverage check-baseline' \
+	  '  make coverage [COVERAGE_MIN=80]  Run tests and enforce total coverage' \
+	  '  make test-integration            Run integration-tagged scaffold tests'
 
 build:
 	@mkdir -p bin
@@ -14,8 +15,12 @@ build:
 test:
 	go test -count=1 -race -cover ./...
 
+test-integration:
+	go test -count=1 -race -tags=integration -run '^TestIntegration' ./...
+
 vet:
 	go vet ./...
+	go vet -tags=integration ./...
 
 fmt-check:
 	@files="$$(gofmt -l $$(git ls-files '*.go'))"; \

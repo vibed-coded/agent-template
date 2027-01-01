@@ -176,8 +176,13 @@ Follow [AGENTS.md](AGENTS.md) and the [coverage contract](docs/COVERAGE.md).
 These conventions apply specifically to the gantry source repository (they are
 not copied into initialized target workspaces):
 
-- **Checks:** `make build`, `make test`, `make vet`, `make fmt-check`,
-  `make coverage`, and `make check-baseline` run local checks.
+- **Checks:** `make build`, `make test`, `make test-integration`, `make vet`,
+  `make fmt-check`, `make coverage`, and `make check-baseline` run local
+  checks. `make test` and `make coverage` run untagged fast checks;
+  workspace-creating scaffold tests carry `//go:build integration`, use the
+  `TestIntegration` name prefix, and run via `make test-integration` (and in a
+  separate PR CI step). `make vet` checks both untagged and `integration`-tagged
+  code.
 - **Go coverage:** `make coverage` recreates `coverage/`, runs
   `go test -count=1 -race -coverprofile=coverage/coverage.out ./...` and
   `go tool cover -func=coverage/coverage.out`, and fails when total statement
@@ -193,6 +198,8 @@ not copied into initialized target workspaces):
   requirement and PR explanation; verify with `make check-baseline`.
 - **Script hygiene:** Do not embed Python in shell scripts or multiline shell
   in Python files; invoke standalone scripts directly in their own language.
+- **Regex comments:** For new code, add a concise comment on every regular
+  expression describing its goal.
 - **Prompt budgets:** Aim for no more than 160 words in `AGENTS.md` and 110
   words per role template (including frontmatter); explain exceptions in the
   PR rather than dropping safeguards to meet the budget.
