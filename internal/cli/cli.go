@@ -79,7 +79,7 @@ func (a *App) Run(args []string) int {
 		return cmd
 	}
 	root.AddCommand(
-		leaf("init", a.runInit), leaf("doctor", a.runDoctor), leaf("status", a.runStatus),
+		leaf("init", a.runInit), leaf("update", a.runUpdate), leaf("doctor", a.runDoctor), leaf("status", a.runStatus),
 		leaf("check-main-clean", a.runCheckMainClean), leaf("check-baseline", a.runCheckBaseline),
 	)
 	version := &cobra.Command{Use: "version", Run: func(_ *cobra.Command, _ []string) { printVersion() }}
@@ -133,6 +133,12 @@ Commands:
       Initialize a distinct project workspace root with main/ (detached, read-only),
       worktrees/, optional wiki/, scaffold files, and .gantry/manifest.json.
       Never overwrites existing files and never modifies Herdr templates.
+
+  update [--dir <project-dir>] [--dry-run] [--json]
+      Safely apply embedded scaffold updates driven by .gantry/manifest.json.
+      Fast-forwards unmodified managed files, backfills missing managed files,
+      preserves local edits and user-owned files, and never touches main/,
+      worktrees/, wiki/, removed managed files, or Herdr templates.
 
   hc install [--config-dir <path>] [--force] [--dry-run] [--json]
       Explicitly install embedded Herdr role templates into

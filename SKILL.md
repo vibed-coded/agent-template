@@ -47,6 +47,16 @@ gantry init <repo-url> [dir] [--no-wiki] [--dry-run] [--json]
 - Never modifies Herdr templates (`~/.config/herdr-core/templates/`).
 - Use `--dry-run` to preview planned actions without modifying disk.
 
+### Update workspace scaffold files
+
+```sh
+gantry update [--dir <project-dir>] [--dry-run] [--json]
+```
+
+- Requires an existing schema v1 `.gantry/manifest.json`; fails closed if absent, invalid, unsupported, or referencing unsafe paths/symlinks.
+- Fast-forwards unmodified `managed` files and backfills missing `managed` files; keeps local edits (preserving prior baseline checksums) and skips `user_owned` files.
+- Never touches `main/`, `worktrees/`, `wiki/`, removed managed files, or Herdr templates.
+
 ### Install Herdr role templates (explicit)
 
 ```sh
@@ -100,8 +110,8 @@ gantry help [command]
 
 ## Output flags (`--json`, `--dry-run`)
 
-- **`--json`**: Supported on `init`, `hc install`, `supervisor launch`, `wt new`, `wt list`, `wt clean`, `doctor`, and `status`. Emits structured JSON on stdout; failures return JSON `{"ok": false, "error": "..."}` with non-zero exit code.
-- **`--dry-run`**: Supported on `init` and `hc install`. Previews planned file operations (`would_create`, `would_overwrite`, `unchanged`, `conflict`) without mutating disk.
+- **`--json`**: Supported on `init`, `update`, `hc install`, `supervisor launch`, `wt new`, `wt list`, `wt clean`, `doctor`, and `status`. Emits structured JSON on stdout; failures return JSON `{"ok": false, "error": "..."}` with non-zero exit code.
+- **`--dry-run`**: Supported on `init`, `update`, and `hc install`. Previews planned file operations (`would_create`, `would_update`, `would_overwrite`, `unchanged`, `conflict`, `skipped_user_owned`) without mutating disk.
 
 ## Safety rules
 

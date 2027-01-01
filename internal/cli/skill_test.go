@@ -73,6 +73,7 @@ func TestSkillFlag(t *testing.T) {
 		"main/",
 		"worktrees/",
 		"init",
+		"update",
 		"hc install",
 		"supervisor launch",
 		"wt new",
