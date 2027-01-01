@@ -140,10 +140,11 @@ Commands:
       preserves local edits and user-owned files, and never touches main/,
       worktrees/, wiki/, removed managed files, or Herdr templates.
 
-  hc install [--config-dir <path>] [--force] [--dry-run] [--json]
+  hc install [--config-dir <path>] [--command <cmd>] [--role-command <role=cmd>] [--force] [--dry-run] [--json]
       Explicitly install embedded Herdr role templates into
       ${XDG_CONFIG_HOME:-~/.config}/herdr-core/templates/ (refuses local overwrites
-      unless --force is passed).
+      unless --force is passed). Configure the agent command for all roles with
+      --command and override individual roles with repeatable --role-command.
 
   supervisor launch [--dir <project-dir>] [--name <name>] [--json] <goal>
       Start the installed supervisor template in the workspace root with an initial goal.
@@ -256,28 +257,49 @@ func (a *App) fail(jsonOut bool, msg string) int {
 type flagDef struct {
 	name       string
 	takesValue bool
+	repeatable bool
 }
 
 // parseArgs parses flags interspersed with positional arguments so users can write
 // flags either before or after positional arguments (e.g. `init <url> <dir> --dry-run`).
 func parseArgs(args []string, defs []flagDef) (map[string]string, []string, error) {
+	flags, _, pos, err := parseArgsMulti(args, defs)
+	return flags, pos, err
+}
+
+// parseArgsMulti parses interspersed flags and additionally returns repeated values
+// for flags marked repeatable (using StringArray so commas are preserved verbatim).
+func parseArgsMulti(args []string, defs []flagDef) (map[string]string, map[string][]string, []string, error) {
 	set := pflag.NewFlagSet("command", pflag.ContinueOnError)
 	set.SetOutput(io.Discard)
 	set.BoolP("help", "h", false, "")
+	multi := make(map[string]*[]string)
 	for _, def := range defs {
-		if def.takesValue {
+		switch {
+		case def.repeatable:
+			multi[def.name] = set.StringArray(def.name, nil, "")
+		case def.takesValue:
 			set.String(def.name, "", "")
-		} else {
+		default:
 			set.Bool(def.name, false, "")
 		}
 	}
 	err := set.Parse(args)
 	flags := make(map[string]string)
-	set.Visit(func(flag *pflag.Flag) { flags[flag.Name] = flag.Value.String() })
+	multiOut := make(map[string][]string)
+	set.Visit(func(flag *pflag.Flag) {
+		if ptr, ok := multi[flag.Name]; ok && ptr != nil {
+			cp := make([]string, len(*ptr))
+			copy(cp, *ptr)
+			multiOut[flag.Name] = cp
+			return
+		}
+		flags[flag.Name] = flag.Value.String()
+	})
 	if err != nil {
-		return flags, nil, err
+		return flags, multiOut, nil, err
 	}
-	return flags, set.Args(), nil
+	return flags, multiOut, set.Args(), nil
 }
 
 func boolFlag(flags map[string]string, name string) bool {

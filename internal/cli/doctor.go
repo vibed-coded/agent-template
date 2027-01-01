@@ -84,7 +84,7 @@ and—when run inside a project workspace root—main/ cleanliness and manifest 
 	hasHC := checkTool("hc", "fail", "required for Herdr terminals, status, and wt clean", "Install herdr-core (hc) and ensure it is on PATH.")
 	checkTool("gh", "fail", "required for GitHub issues/PRs and wt clean --stale", "Install GitHub CLI (gh) and authenticate with `gh auth login`.")
 
-	// 2. Herdr templates presence.
+	// 2. Herdr templates presence and configured agent command validation.
 	tplDir, _, tplErr := a.resolveHerdrTemplatesDir(flags["config-dir"])
 	if tplErr != nil {
 		add(doctorCheck{
@@ -96,6 +96,7 @@ and—when run inside a project workspace root—main/ cleanliness and manifest 
 		var missing []string
 		var broken []string
 		var symlinks []string
+		var installed []string
 		for _, spec := range scaffold.HerdrTemplates {
 			name := path.Base(spec.Path)
 			full := filepath.Join(tplDir, name)
@@ -111,11 +112,14 @@ and—when run inside a project workspace root—main/ cleanliness and manifest 
 					continue
 				}
 				symlinks = append(symlinks, name)
+				installed = append(installed, name)
 				continue
 			}
 			if !info.Mode().IsRegular() {
 				broken = append(broken, name)
+				continue
 			}
+			installed = append(installed, name)
 		}
 		if len(broken) > 0 {
 			var parts []string
@@ -134,7 +138,7 @@ and—when run inside a project workspace root—main/ cleanliness and manifest 
 				Name:   "herdr:templates",
 				Status: "warn",
 				Detail: fmt.Sprintf("missing template(s) in %s: %s", tplDir, strings.Join(missing, ", ")),
-				Hint:   "Run `gantry hc install` explicitly (note: installing templates does not activate a role).",
+				Hint:   "Run `gantry hc install --command <cmd>` explicitly (note: installing templates does not activate a role).",
 			})
 		} else if len(symlinks) > 0 {
 			add(doctorCheck{
@@ -148,6 +152,9 @@ and—when run inside a project workspace root—main/ cleanliness and manifest 
 				Status: "ok",
 				Detail: fmt.Sprintf("all %d templates installed in %s", len(scaffold.HerdrTemplates), tplDir),
 			})
+		}
+		if len(installed) > 0 {
+			add(a.checkTemplateCommands(tplDir, installed))
 		}
 	}
 
@@ -269,6 +276,110 @@ and—when run inside a project workspace root—main/ cleanliness and manifest 
 		return 1
 	}
 	return 0
+}
+
+func (a *App) checkTemplateCommands(tplDir string, installed []string) doctorCheck {
+	status := "ok"
+	escalate := func(level string) {
+		if level == "fail" || (level == "warn" && status == "ok") {
+			status = level
+		}
+	}
+
+	var details []string
+	var hints []string
+	addHint := func(h string) {
+		for _, existing := range hints {
+			if existing == h {
+				return
+			}
+		}
+		hints = append(hints, h)
+	}
+
+	for _, name := range installed {
+		role := strings.TrimSuffix(name, ".md")
+		full := filepath.Join(tplDir, name)
+		data, err := os.ReadFile(full)
+		if err != nil {
+			escalate("fail")
+			details = append(details, fmt.Sprintf("%s: unreadable (%v)", role, err))
+			continue
+		}
+		cmd, found, err := parseTemplateCommand(data)
+		if err != nil {
+			escalate("warn")
+			details = append(details, fmt.Sprintf("%s: invalid frontmatter (%v)", role, err))
+			addHint("Fix frontmatter or re-run `gantry hc install --command <cmd> --force`.")
+			continue
+		}
+		if !found || cmd == "" {
+			escalate("warn")
+			details = append(details, fmt.Sprintf("%s: missing command", role))
+			addHint("Configure `command:` with `gantry hc install --command <cmd> --force` or edit the template.")
+			continue
+		}
+		if cmd == placeholderTemplateCommand {
+			escalate("warn")
+			details = append(details, fmt.Sprintf("%s: unconfigured (%s)", role, placeholderTemplateCommand))
+			addHint("Run `gantry hc install --command <cmd> [--role-command <role=cmd>] --force` or edit `command:` in the installed templates.")
+			continue
+		}
+		pc, err := parseCommandLine(cmd)
+		if err != nil {
+			escalate("fail")
+			details = append(details, fmt.Sprintf("%s: invalid command %q (%v)", role, cmd, err))
+			addHint("Fix the `command:` value in the template frontmatter.")
+			continue
+		}
+		if pc.Executable == "" {
+			escalate("warn")
+			details = append(details, fmt.Sprintf("%s: empty executable in %q", role, cmd))
+			continue
+		}
+
+		var resolved string
+		if strings.ContainsRune(pc.Executable, '/') {
+			resolved, err = isExecutablePath(pc.Executable)
+			if err != nil {
+				escalate("fail")
+				details = append(details, fmt.Sprintf("%s: %s", role, err.Error()))
+				addHint("Install the configured agent harness or update `command:` in the template.")
+				continue
+			}
+		} else if pc.HasPATH {
+			resolved, err = lookPathIn(pc.Executable, expandInlinePATH(pc.InlinePATH, a.Getenv("PATH")))
+			if err != nil {
+				escalate("warn")
+				details = append(details, fmt.Sprintf("%s: %s not found using inline PATH", role, pc.Executable))
+				addHint("Verify the inline `PATH=` in `command:` points to your agent harness.")
+				continue
+			}
+		} else {
+			resolved, err = a.lookPath(pc.Executable)
+			if err != nil {
+				escalate("fail")
+				details = append(details, fmt.Sprintf("%s: %s not found on PATH", role, pc.Executable))
+				addHint("Install the configured agent harness on PATH or update `command:` with `gantry hc install --command <cmd> --force`.")
+				continue
+			}
+		}
+
+		if filepath.Base(pc.Executable) == "codex" && !hasArg(pc.Args, "--no-daemon") {
+			escalate("warn")
+			details = append(details, fmt.Sprintf("%s: %s (%s; missing --no-daemon)", role, pc.Executable, resolved))
+			addHint("For codex, include `--no-daemon` so commands execute inside hc.")
+			continue
+		}
+		details = append(details, fmt.Sprintf("%s: %s (%s)", role, pc.Executable, resolved))
+	}
+
+	return doctorCheck{
+		Name:   "herdr:commands",
+		Status: status,
+		Detail: strings.Join(details, "; "),
+		Hint:   strings.Join(hints, " "),
+	}
 }
 
 func looksLikeWorkspace(dir string) bool {

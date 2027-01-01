@@ -166,3 +166,55 @@ func TestIntegrationManifestKeysAndReinitPreservesOverrides(t *testing.T) {
 		}
 	}
 }
+
+func TestIntegrationConfiguredTemplatesAndDoctorValidation(t *testing.T) {
+	h := newHarness(t)
+	h.installMockHCAndGH(filepath.Join(h.root, "mock.json"), filepath.Join(h.root, "mock.log"))
+	repo := h.createBareRepo("harness-agnostic.git")
+	target := filepath.Join(h.root, "ws")
+	tplDir := filepath.Join(h.root, "templates")
+
+	for _, name := range []string{"claude", "codex"} {
+		p := filepath.Join(h.binDir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if code, out, errOut := h.run(h.root, "init", repo, target, "--no-wiki"); code != 0 {
+		t.Fatalf("gantry init failed (%d): out=%q err=%q", code, out, errOut)
+	}
+	if code, out, errOut := h.run(
+		h.root,
+		"hc", "install",
+		"--config-dir", tplDir,
+		"--command", "claude",
+		"--role-command", "implementer=codex --no-daemon",
+		"--role-command", "reviewer=claude --allowedTools Read,Grep",
+	); code != 0 {
+		t.Fatalf("gantry hc install failed (%d): out=%q err=%q", code, out, errOut)
+	}
+	code, out, errOut := h.run(h.root, "doctor", "--dir", target, "--config-dir", tplDir, "--json")
+	if code != 0 {
+		t.Fatalf("gantry doctor failed (%d): out=%q err=%q", code, out, errOut)
+	}
+	res := readJSON[doctorResult](t, out)
+	if !res.OK {
+		t.Fatalf("expected doctor OK, got %+v", res)
+	}
+	found := false
+	for _, c := range res.Checks {
+		if c.Name == "herdr:commands" {
+			found = true
+			if c.Status != "ok" {
+				t.Errorf("expected herdr:commands ok, got %+v", c)
+			}
+			if !strings.Contains(c.Detail, "implementer: codex") || !strings.Contains(c.Detail, "reviewer: claude") {
+				t.Errorf("unexpected herdr:commands detail: %q", c.Detail)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("missing herdr:commands check in %+v", res.Checks)
+	}
+}

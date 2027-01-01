@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: Read-only code reviewer for a worktree and its open PR
-command: pi
+command: <agent-command>
 ---
 - Read-only: no edits, commits, pushes, merges, or agent launches.
 - Check correctness, edge cases, tests, security; flag `AGENTS.md` and project-override (language/CI/naming/comment/budget) violations.

@@ -83,15 +83,19 @@ an abbreviated Git revision and optional `-dirty` suffix when available.
 ## Quick start
 
 On the host that will run the agents, install Git, Herdr (`hc`), and GitHub CLI
-(`gh`), and authenticate for the target repo. The bundled templates run `pi`;
-make sure it and its runtime are on Herdr’s `PATH`.
+(`gh`), and authenticate for the target repo. Herdr supports most coding agent
+harnesses (e.g., `pi`, `claude`, `codex`, `opencode`, `aider`, or custom
+wrappers). Make sure the harness you configure is on Herdr’s `PATH`.
 
 ```bash
 # 1. Install gantry using one of the methods above.
 
 # 2. Install Herdr role templates explicitly (copies embedded templates as
-#    regular files; installing does not activate a role)
-gantry hc install
+#    regular files; installing does not activate a role). Pass --command for a
+#    default harness and repeatable --role-command to mix harnesses per role.
+gantry hc install --command <agent-command>
+# Example mixing harnesses:
+# gantry hc install --command claude --role-command 'implementer=codex --no-daemon'
 
 # 3. Initialize a workspace: main/, worktrees/, optional wiki/, scaffold
 #    files, and .gantry/manifest.json. Never overwrites existing files and
@@ -117,10 +121,18 @@ sending the goal again — a terminal may already exist.
 
 From a connected Herdr client, use the remote address shown by `hc ls`
 (e.g. `hc attach machine/t7`) in place of the local name. To switch harnesses,
-edit `command:` in the installed role templates. `gantry hc install` copies
-regular files to `${XDG_CONFIG_HOME:-~/.config}/herdr-core/templates/` and
-refuses to overwrite local changes or symlinks without `--force`.
-`--config-dir` changes the copy destination, not Herdr’s discovery settings.
+re-run `gantry hc install --command <cmd> [--role-command <role=cmd>] --force`
+or edit `command:` in the installed role templates. Harness caveats:
+
+- If wrapping `PATH` in `command:`, use `exec` (e.g., `PATH="...:$PATH" exec <agent-command>`).
+- If using `codex`, include `--no-daemon` so commands execute inside `hc`.
+- Optional read-only flags for the `reviewer` role depend on your harness; pass
+  them via `--role-command 'reviewer=<cmd>'`.
+
+`gantry hc install` copies regular files to
+`${XDG_CONFIG_HOME:-~/.config}/herdr-core/templates/` and refuses to overwrite
+local changes or symlinks without `--force`. `--config-dir` changes the copy
+destination, not Herdr’s discovery settings.
 
 ## Worktree lifecycle
 
