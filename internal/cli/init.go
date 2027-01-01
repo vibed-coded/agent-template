@@ -408,6 +408,10 @@ run 'gantry hc install' explicitly if needed.
 // down to relPath is confined within root (no symlinks on intermediate directories
 // or final entry, and directories/files match the expected kind).
 func ensureWorkspaceSubpathSafe(root, relPath string, expectDir bool) error {
+	return ensureWorkspaceSubpathSafeFor(root, relPath, expectDir, "init")
+}
+
+func ensureWorkspaceSubpathSafeFor(root, relPath string, expectDir bool, action string) error {
 	parts := strings.Split(filepath.ToSlash(relPath), "/")
 	cur := root
 	for i, part := range parts {
@@ -425,12 +429,12 @@ func ensureWorkspaceSubpathSafe(root, relPath string, expectDir bool) error {
 		isLast := i == len(parts)-1
 		if !isLast || expectDir {
 			if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-				return fmt.Errorf("%s must be a real directory inside the workspace (not a symlink or file); remove or move it before init", cur)
+				return fmt.Errorf("%s must be a real directory inside the workspace (not a symlink or file); remove or move it before %s", cur, action)
 			}
 			continue
 		}
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("%s exists and is not a regular file (symlink or directory); remove or move it before init", cur)
+			return fmt.Errorf("%s exists and is not a regular file (symlink or directory); remove or move it before %s", cur, action)
 		}
 	}
 	return nil

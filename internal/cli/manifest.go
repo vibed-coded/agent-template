@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -78,10 +79,14 @@ func writeManifest(path string, m *Manifest) error {
 		return fmt.Errorf("marshal manifest: %w", err)
 	}
 	data = append(data, '\n')
+	return writeFileAtomic(path, data, 0o644)
+}
 
-	tmp, err := os.CreateTemp(dir, ".manifest-*.tmp")
+func writeFileAtomic(path string, data []byte, mode fs.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".gantry-*.tmp")
 	if err != nil {
-		return fmt.Errorf("create temp manifest in %s: %w", dir, err)
+		return fmt.Errorf("create temp file in %s: %w", dir, err)
 	}
 	tmpPath := tmp.Name()
 	cleanup := true
@@ -92,16 +97,16 @@ func writeManifest(path string, m *Manifest) error {
 	}()
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("write temp manifest %s: %w", tmpPath, err)
+		return fmt.Errorf("write temp file %s: %w", tmpPath, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temp manifest %s: %w", tmpPath, err)
+		return fmt.Errorf("close temp file %s: %w", tmpPath, err)
 	}
-	if err := os.Chmod(tmpPath, 0o644); err != nil {
-		return fmt.Errorf("chmod temp manifest %s: %w", tmpPath, err)
+	if err := os.Chmod(tmpPath, mode); err != nil {
+		return fmt.Errorf("chmod temp file %s: %w", tmpPath, err)
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
-		return fmt.Errorf("install manifest %s: %w", path, err)
+		return fmt.Errorf("install %s: %w", path, err)
 	}
 	cleanup = false
 	return nil

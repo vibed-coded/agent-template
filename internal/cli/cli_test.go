@@ -1189,6 +1189,7 @@ func TestHelpTopics(t *testing.T) {
 		contains string
 	}{
 		{[]string{"init"}, "init <repo-url>"},
+		{[]string{"update"}, "update [--dir"},
 		{[]string{"doctor"}, "doctor [--dir"},
 		{[]string{"check-main-clean"}, "check-main-clean [project-dir]"},
 		{[]string{"check-baseline"}, "check-baseline"},
