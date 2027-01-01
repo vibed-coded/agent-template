@@ -227,8 +227,9 @@ GANTRY_TEST_REAL_HC=1 go test -count=1 -race -tags=realhc -run '^TestRealHC' -v 
 ```
 
 The test creates a unique session and temporary HOME, XDG paths and config,
-launches non-agent sleep processes, verifies list/get/labels and Gantry's scoped
-cleanup, then stops only that isolated core. It skips without the opt-in or
+launches non-agent sleep processes with `hc run --label`, checks list/get
+responses and Gantry's scoped cleanup, then stops only that isolated core. It
+does not exercise `hc label`, `gantry status`, or `gantry doctor`. It skips without the opt-in or
 prerequisites. It does not install templates or use an LLM. This test is not in
 PR CI because `hc` is not provisioned there.
 

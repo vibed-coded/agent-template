@@ -3,7 +3,6 @@ package cli
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -31,7 +30,7 @@ func TestRunCmdProcessContract(t *testing.T) {
 		t.Fatalf("spawn error: %+v, %v", result, err)
 	}
 	result, err = app.runCmd(filepath.Join(h.root, "missing-directory"), "sh", "-c", "true")
-	if err == nil || result.ExitCode != -1 || strings.Contains(result.Stdout, "success") {
+	if err == nil || result.ExitCode != -1 || result.Stdout != "" || result.Stderr != "" {
 		t.Fatalf("directory error: %+v, %v", result, err)
 	}
 }
