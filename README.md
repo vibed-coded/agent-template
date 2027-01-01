@@ -247,4 +247,3 @@ For future providers (see #46), add fast contract and failure tests around the
 small command seam, including arguments, malformed output and ownership safety;
 add opt-in isolated real-tool tests only for selected interoperability contracts.
 Do not assume the current seam defines the future provider architecture.
-
