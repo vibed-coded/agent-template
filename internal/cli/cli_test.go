@@ -527,21 +527,21 @@ func TestInitIdempotenceNoOverwriteAndBackfill(t *testing.T) {
 		}
 	}
 
-	// The discovery helper is backfilled with the original content if missing.
-	helperPath := filepath.Join(target, "scripts", "wt-terminals.py")
-	helperBefore, err := os.ReadFile(helperPath)
+	// A managed document is backfilled with the original content if missing.
+	docPath := filepath.Join(target, "docs", "COVERAGE.md")
+	docBefore, err := os.ReadFile(docPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(helperPath); err != nil {
+	if err := os.Remove(docPath); err != nil {
 		t.Fatal(err)
 	}
 	code, out, errOut = h.run(h.root, "init", repo, target, "--json")
 	if code != 0 {
-		t.Fatalf("init helper backfill failed (%d): %s %s", code, out, errOut)
+		t.Fatalf("init document backfill failed (%d): %s %s", code, out, errOut)
 	}
-	if helperAfter, err := os.ReadFile(helperPath); err != nil || !bytes.Equal(helperAfter, helperBefore) {
-		t.Fatalf("helper not backfilled with original content: %v", err)
+	if docAfter, err := os.ReadFile(docPath); err != nil || !bytes.Equal(docAfter, docBefore) {
+		t.Fatalf("document not backfilled with original content: %v", err)
 	}
 
 	// 3. Local edit preserved and reported as conflict; missing file backfilled
@@ -550,7 +550,8 @@ func TestInitIdempotenceNoOverwriteAndBackfill(t *testing.T) {
 	if err := os.WriteFile(agentsPath, []byte("# local agents\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(helperPath, []byte("# local helper\n"), 0o644); err != nil {
+	ignorePath := filepath.Join(target, ".gitignore")
+	if err := os.WriteFile(ignorePath, []byte("# local ignore\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(covPath); err != nil {
@@ -569,7 +570,7 @@ func TestInitIdempotenceNoOverwriteAndBackfill(t *testing.T) {
 	for _, f := range third.Files {
 		statusByPath[f.Path] = f.Status
 	}
-	if statusByPath["AGENTS.md"] != "conflict" || statusByPath["scripts/wt-terminals.py"] != "conflict" {
+	if statusByPath["AGENTS.md"] != "conflict" || statusByPath[".gitignore"] != "conflict" {
 		t.Fatalf("expected conflict statuses, got %+v", statusByPath)
 	}
 	if statusByPath["docs/COVERAGE.md"] != "created" {
@@ -578,8 +579,8 @@ func TestInitIdempotenceNoOverwriteAndBackfill(t *testing.T) {
 	if b, _ := os.ReadFile(agentsPath); string(b) != "# local agents\n" {
 		t.Fatalf("AGENTS.md local edit was overwritten")
 	}
-	if b, _ := os.ReadFile(helperPath); string(b) != "# local helper\n" {
-		t.Fatalf("wt-terminals.py local edit was overwritten")
+	if b, _ := os.ReadFile(ignorePath); string(b) != "# local ignore\n" {
+		t.Fatalf(".gitignore local edit was overwritten")
 	}
 
 	// Human output reports conflict explicitly too.
@@ -912,6 +913,11 @@ func TestDoctorMissingToolsAndDirtyOrAttachedMain(t *testing.T) {
 			t.Errorf("expected doctor fail for %s, got %+v", req, doc.Checks)
 		}
 	}
+	for _, check := range doc.Checks {
+		if check.Name == "tool:bash" || check.Name == "tool:python3" {
+			t.Errorf("native doctor must not check legacy interpreter %q", check.Name)
+		}
+	}
 	if code, out, _ := hMissing.run(hMissing.root, "init", "https://example.invalid/r.git", filepath.Join(hMissing.root, "x"), "--json"); code == 0 || !strings.Contains(out, "git not found") {
 		t.Fatalf("expected actionable missing git error from init, got code=%d out=%s", code, out)
 	}
@@ -954,7 +960,7 @@ func TestDoctorMissingToolsAndDirtyOrAttachedMain(t *testing.T) {
 	}
 }
 
-func TestWorktreeLifecycleStatusAndScriptCompatibility(t *testing.T) {
+func TestWorktreeLifecycleAndStatus(t *testing.T) {
 	h := newHarness(t)
 	mockData := filepath.Join(h.root, "mock.json")
 	mockLog := filepath.Join(h.root, "mock.log")
@@ -966,10 +972,9 @@ func TestWorktreeLifecycleStatusAndScriptCompatibility(t *testing.T) {
 		t.Fatalf("init failed: %s", errOut)
 	}
 
-	// Pre-existing workspace scripts work directly.
-	checkScript := exec.Command("bash", filepath.Join(ws, "scripts", "check-main-clean.sh"), ws)
-	if out, err := checkScript.CombinedOutput(); err != nil {
-		t.Fatalf("scripts/check-main-clean.sh failed: %v\n%s", err, out)
+	// The dedicated native check accepts a clean, detached canonical clone.
+	if code, out, errOut := h.run(ws, "check-main-clean"); code != 0 || !strings.Contains(out, "clean and detached") {
+		t.Fatalf("check-main-clean failed (%d): %s %s", code, out, errOut)
 	}
 
 	// Create worktree via the native CLI.
@@ -1185,6 +1190,8 @@ func TestHelpTopics(t *testing.T) {
 	}{
 		{[]string{"init"}, "init <repo-url>"},
 		{[]string{"doctor"}, "doctor [--dir"},
+		{[]string{"check-main-clean"}, "check-main-clean [project-dir]"},
+		{[]string{"check-baseline"}, "check-baseline"},
 		{[]string{"status"}, "status [--dir"},
 		{[]string{"hc"}, "hc install"},
 		{[]string{"hc", "install"}, "--config-dir"},
@@ -1415,8 +1422,8 @@ func TestInitConfinesWritesAndRejectsGitMetadataTargets(t *testing.T) {
 		t.Fatalf("external symlink target was overwritten: %q", string(b))
 	}
 
-	// 2. Symlinked intermediate directories (scripts, docs, worktrees, .gantry) must fail closed.
-	for _, sub := range []string{"scripts", "docs", "worktrees", ".gantry"} {
+	// 2. Symlinked intermediate directories must fail closed.
+	for _, sub := range []string{"docs", "worktrees", ".gantry"} {
 		t.Run("symlink_"+sub, func(t *testing.T) {
 			ws := filepath.Join(h.root, "ws-sym-"+sub)
 			extDir := filepath.Join(h.root, "ext-"+sub)

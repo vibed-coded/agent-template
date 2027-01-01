@@ -21,7 +21,6 @@ A `gantry` workspace root is distinct from any regular Git clone or bare reposit
 ├── worktrees/              # Isolated agent worktrees (<type>-<issue>-<slug>/)
 ├── wiki/                   # Optional <repo>.wiki.git clone (if available)
 ├── docs/                   # Workspace scaffold docs (e.g. COVERAGE.md)
-├── scripts/                # Workspace scripts (wt-new.sh, wt-clean.sh, check-*.sh)
 ├── .gantry/manifest.json   # Provenance manifest with SHA-256 checksums
 └── AGENTS.md               # Workspace guardrails
 ```
@@ -78,20 +77,24 @@ gantry wt list [--dir <project-dir>] [--json]
 gantry wt clean [--dir <project-dir>] [--terminals-only | --stale] [--json] <worktree-name> [hc-terminal ...]
 ```
 
-- `wt new`: Creates `worktrees/<type>-<issue-num>-<slug>/` on branch `<type>/<issue-num>-<slug>` via `<project-dir>/scripts/wt-new.sh` (requires `git` and `bash`). Verifies `main/` is clean and detached first.
-- `wt list`: Lists active git worktrees registered under `<project-dir>/main/`.
-- `wt clean`: Inspects or retires owned terminals and removes clean worktrees via `<project-dir>/scripts/wt-clean.sh` (requires `bash`). Label discovery and `--stale` require `python3` and `scripts/wt-terminals.py`; explicit terminal names work without Python. `--terminals-only` and `--stale` are mutually exclusive; `--stale` does not accept explicit terminal names.
+- `wt new`: Uses Git to create `worktrees/<type>-<issue-num>-<slug>/` on branch `<type>/<issue-num>-<slug>` after verifying `main/` is clean and detached. Fetches `origin`; the optional base defaults to `origin/HEAD`, with `origin/main` as fallback.
+- `wt list`: Lists active Git worktrees registered under `<project-dir>/main/`.
+- `wt clean`: Uses Git and `hc` to inspect or retire owned terminals and remove clean worktrees; `--stale` uses `gh` for PR status. No Bash, Python, or workspace scripts are required. `--terminals-only` and `--stale` are mutually exclusive; `--stale` does not accept explicit terminal names.
 
-### Preflight checks and status
+### Verification, preflight, and status
 
 ```sh
+gantry check-main-clean [project-dir]
+gantry check-baseline
 gantry doctor [--dir <project-dir>] [--config-dir <path>] [--json]
 gantry status [--dir <project-dir>] [--json]
 gantry version
 gantry help [command]
 ```
 
-- `doctor`: Checks `git`, `hc`, `gh`, `bash`, and `python3` availability, Herdr templates, `hc templates` responsiveness, and (inside a workspace root) `main/` cleanliness and `.gantry/manifest.json` drift.
+- `check-main-clean`: Returns 1 for a missing clone or dirty `main/`, 2 for an attached branch, and 0 only for a clean, detached clone.
+- `check-baseline`: Run in a source repository. Detects deletion or renaming of backtick-quoted paths from `docs/BASELINE.md` in both `BASE_REF` (default `origin/main`) and the working tree. `ALLOW_BASELINE_CHANGES=1` downgrades detected changes to a warning for authorized PRs.
+- `doctor`: Checks `git`, `hc`, and `gh` availability, Herdr templates, `hc templates` responsiveness, and (inside a workspace root) `main/` cleanliness and `.gantry/manifest.json` drift.
 - `status`: Shows `main/` health, active worktrees, and live `hc` terminals.
 - `version` (also `--version`): Prints CLI and Go runtime version.
 

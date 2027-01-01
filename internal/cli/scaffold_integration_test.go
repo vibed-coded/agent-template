@@ -42,6 +42,9 @@ func TestIntegrationFreshWorkspaceInitAndIsolatedTemplateInstall(t *testing.T) {
 			t.Errorf("installed %s does not match embedded %s", spec.Path, spec.SourcePath())
 		}
 	}
+	if _, err := os.Lstat(filepath.Join(target, "scripts")); !os.IsNotExist(err) {
+		t.Fatalf("init must not install legacy scripts: %v", err)
+	}
 	gotIgnore, err := os.ReadFile(filepath.Join(target, ".gitignore"))
 	if err != nil {
 		t.Fatal(err)
@@ -120,6 +123,11 @@ func TestIntegrationManifestKeysAndReinitPreservesOverrides(t *testing.T) {
 		}
 	}
 
+	// Re-init leaves scripts already present in existing workspaces untouched.
+	const legacyScript = "scripts/wt-new.sh"
+	const legacyContent = "# existing workspace script\n"
+	writeCheckFile(t, target, legacyScript, legacyContent)
+
 	// Customize both mapped files and verify re-init preserves local content and prior managed hashes.
 	customAgents := "# local AGENTS override\n"
 	customIgnore := "main/\nworktrees/\n# local ignore override\n"
@@ -145,66 +153,16 @@ func TestIntegrationManifestKeysAndReinitPreservesOverrides(t *testing.T) {
 	if raw, err := os.ReadFile(filepath.Join(target, ".gitignore")); err != nil || string(raw) != customIgnore {
 		t.Fatalf(".gitignore local override was not preserved: %q, %v", raw, err)
 	}
+	if raw, err := os.ReadFile(filepath.Join(target, legacyScript)); err != nil || string(raw) != legacyContent {
+		t.Fatalf("re-init modified the existing workspace script: %q, %v", raw, err)
+	}
 	after := readManifest()
+	if _, exists := after.Files[legacyScript]; exists {
+		t.Fatal("retired script must not be managed by init")
+	}
 	for _, key := range []string{"AGENTS.md", ".gitignore"} {
 		if after.Files[key].SHA256 != initial.Files[key].SHA256 {
 			t.Errorf("re-init changed prior managed hash for %q: got %s, want %s", key, after.Files[key].SHA256, initial.Files[key].SHA256)
-		}
-	}
-}
-
-func TestIntegrationScriptProjectInitUsesScaffoldOverridesAndFallback(t *testing.T) {
-	f := newScriptFixture(t)
-	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	repo := f.h.createBareRepo("script-agnostic.git")
-
-	// Run from Gantry repo checkout: copies scaffold/AGENTS.md and scaffold/.gitignore.
-	fromRepo := filepath.Join(f.h.root, "from-repo-ws")
-	if code, out, errOut := f.run(t, filepath.Join(repoRoot, "scripts", "project-init.sh"), repo, fromRepo); code != 0 {
-		t.Fatalf("project-init.sh from repo failed (%d): %s %s", code, out, errOut)
-	}
-	for _, mapped := range []struct {
-		target string
-		source string
-	}{
-		{target: "AGENTS.md", source: filepath.Join(repoRoot, "scaffold", "AGENTS.md")},
-		{target: ".gitignore", source: filepath.Join(repoRoot, "scaffold", ".gitignore")},
-	} {
-		want, err := os.ReadFile(mapped.source)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := os.ReadFile(filepath.Join(fromRepo, mapped.target))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(got, want) {
-			t.Fatalf("project-init.sh from repo installed wrong %s:\ngot:\n%s\nwant:\n%s", mapped.target, got, want)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(fromRepo, "scaffold")); !os.IsNotExist(err) {
-		t.Fatalf("initialized workspace must not contain scaffold/ directory: %v", err)
-	}
-
-	// Run from the initialized workspace (no scaffold/ directory): falls back to workspace root files.
-	fromWS := filepath.Join(f.h.root, "from-ws-ws")
-	if code, out, errOut := f.run(t, filepath.Join(fromRepo, "scripts", "project-init.sh"), repo, fromWS); code != 0 {
-		t.Fatalf("project-init.sh fallback failed (%d): %s %s", code, out, errOut)
-	}
-	for _, name := range []string{"AGENTS.md", ".gitignore"} {
-		want, err := os.ReadFile(filepath.Join(fromRepo, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := os.ReadFile(filepath.Join(fromWS, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(got, want) {
-			t.Fatalf("project-init.sh fallback installed wrong %s:\ngot:\n%s\nwant:\n%s", name, got, want)
 		}
 	}
 }

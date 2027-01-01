@@ -19,7 +19,6 @@ func TestEmbeddedAssetsAreAgnostic(t *testing.T) {
 		"-coverprofile",
 		"coverage.out",
 		"for this go repository",
-		"gantry",
 		"golang",
 		"embedded python",
 		"multiline shell",
@@ -35,6 +34,9 @@ func TestEmbeddedAssetsAreAgnostic(t *testing.T) {
 			t.Fatalf("read embedded %s: %v", spec.SourcePath(), err)
 		}
 		lower := strings.ToLower(string(raw))
+		if !strings.HasPrefix(spec.Path, "hc/templates/") && strings.Contains(lower, "gantry") {
+			t.Errorf("workspace asset %s contains a Gantry-specific tooling assumption", spec.Path)
+		}
 		for _, needle := range forbidden {
 			if strings.Contains(lower, needle) {
 				t.Errorf("embedded asset %s (%s) contains forbidden repo/language reference %q", spec.Path, spec.SourcePath(), needle)
