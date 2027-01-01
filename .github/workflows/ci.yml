@@ -31,9 +31,7 @@ jobs:
         run: make test-integration
       - name: Build static binary
         run: make build
-      - name: Check baseline and its tests
+      - name: Check baseline
         env:
           BASE_REF: ${{ github.event.pull_request.base.sha || 'HEAD^' }}
         run: make check-baseline
-      - name: Check wt-clean tests (while present)
-        run: '[ ! -f tests/test-wt-clean.py ] || python3 tests/test-wt-clean.py'

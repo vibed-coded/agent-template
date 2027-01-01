@@ -78,7 +78,10 @@ func (a *App) Run(args []string) int {
 		cmd.SetHelpFunc(func(_ *cobra.Command, _ []string) { code = fn([]string{"--help"}) })
 		return cmd
 	}
-	root.AddCommand(leaf("init", a.runInit), leaf("doctor", a.runDoctor), leaf("status", a.runStatus))
+	root.AddCommand(
+		leaf("init", a.runInit), leaf("doctor", a.runDoctor), leaf("status", a.runStatus),
+		leaf("check-main-clean", a.runCheckMainClean), leaf("check-baseline", a.runCheckBaseline),
+	)
 	version := &cobra.Command{Use: "version", Run: func(_ *cobra.Command, _ []string) { printVersion() }}
 	version.SetHelpFunc(func(_ *cobra.Command, _ []string) {
 		fmt.Fprintln(a.Stdout, "Usage: gantry version\n\nPrint CLI and Go runtime version (also available as --version).")
@@ -140,17 +143,23 @@ Commands:
       Start the installed supervisor template in the workspace root with an initial goal.
 
   wt new [--dir <project-dir>] [--json] <type> <issue-num> <slug> [base-ref]
-      Create a worktree via the workspace's scripts/wt-new.sh (requires git and bash).
+      Fetch origin with Git and create a worktree from clean, detached main/.
 
   wt list [--dir <project-dir>] [--json]
       List active git worktrees from main/.
 
   wt clean [--dir <project-dir>] [--terminals-only | --stale] [--json] <worktree-name> [hc-terminal ...]
-      Inspect or retire owned terminals and remove clean worktrees via scripts/wt-clean.sh
-      (requires bash; label discovery/--stale also require python3 and scripts/wt-terminals.py).
+      Inspect or retire owned hc terminals and remove clean Git worktrees.
+      --stale only reports candidates (uses gh for PR status).
+
+  check-main-clean [project-dir]
+      Verify that the canonical main/ clone is clean and detached.
+
+  check-baseline
+      Detect deletions or renames of paths listed in docs/BASELINE.md relative to BASE_REF.
 
   doctor [--dir <project-dir>] [--json]
-      Check git/hc/gh/bash/python3 availability, Herdr templates, main/ cleanliness,
+      Check git/hc/gh availability, Herdr templates, main/ cleanliness,
       and manifest drift when inside a workspace root.
 
   status [--dir <project-dir>] [--json]

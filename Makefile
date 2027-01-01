@@ -46,6 +46,5 @@ coverage:
 	      printf "Total coverage %s%% meets required %s%%\n", total, minimum \
 	    }'
 
-check-baseline:
-	./scripts/check-baseline.sh
-	./tests/check-baseline.sh
+check-baseline: build
+	./bin/gantry check-baseline

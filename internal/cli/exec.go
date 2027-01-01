@@ -246,9 +246,11 @@ type mainStatus struct {
 	Error    string `json:"error,omitempty"`
 	Action   string `json:"action,omitempty"`
 	ExitCode int    `json:"-"`
+
+	statusOutput string
 }
 
-// checkMainClean mirrors scripts/check-main-clean.sh semantics in pure Go + git.
+// checkMainClean verifies the workspace's canonical clone without modifying its index.
 func (a *App) checkMainClean(projectDir string) mainStatus {
 	mainDir := filepath.Join(projectDir, "main")
 	st := mainStatus{Path: mainDir}
@@ -263,20 +265,21 @@ func (a *App) checkMainClean(projectDir string) mainStatus {
 		return st
 	}
 
-	if _, err := os.Stat(filepath.Join(mainDir, ".git")); err != nil {
+	if info, err := os.Stat(filepath.Join(mainDir, ".git")); err != nil || !info.IsDir() {
 		st.Error = fmt.Sprintf("%s is not a git clone; run `gantry init` first", mainDir)
 		st.ExitCode = 1
 		return st
 	}
 	st.Exists = true
 
-	porcelain, err := a.runGit(mainDir, "status", "--porcelain")
+	porcelain, err := a.runGit(mainDir, "--no-optional-locks", "status", "--porcelain")
 	if err != nil {
-		st.Error = fmt.Sprintf("cannot inspect %s status: %s", mainDir, strings.TrimSpace(porcelain.Stderr))
+		st.Error = commandFailure("cannot inspect "+mainDir+" status", porcelain, err).Error()
 		st.ExitCode = 1
 		return st
 	}
-	if strings.TrimSpace(porcelain.Stdout) != "" {
+	if porcelain.Stdout != "" {
+		st.statusOutput = porcelain.Stdout
 		st.Error = fmt.Sprintf("%s has uncommitted changes; agents must never edit main/", mainDir)
 		st.ExitCode = 1
 		return st
@@ -284,18 +287,26 @@ func (a *App) checkMainClean(projectDir string) mainStatus {
 	st.Clean = true
 
 	sym, err := a.runGit(mainDir, "symbolic-ref", "-q", "--short", "HEAD")
-	if err == nil && strings.TrimSpace(sym.Stdout) != "" {
+	if err == nil {
 		st.Branch = strings.TrimSpace(sym.Stdout)
 		st.Error = fmt.Sprintf("%s is on branch %q instead of detached HEAD; run: git -C %q checkout --detach", mainDir, st.Branch, mainDir)
 		st.ExitCode = 2
 		return st
 	}
+	if sym.ExitCode != 1 {
+		st.Error = commandFailure("cannot inspect "+mainDir+" HEAD", sym, err).Error()
+		st.ExitCode = 1
+		return st
+	}
 	st.Detached = true
 
 	rev, err := a.runGit(mainDir, "rev-parse", "--short", "HEAD")
-	if err == nil {
-		st.Commit = strings.TrimSpace(rev.Stdout)
+	if err != nil {
+		st.Error = commandFailure("cannot resolve "+mainDir+" HEAD", rev, err).Error()
+		st.ExitCode = 1
+		return st
 	}
+	st.Commit = strings.TrimSpace(rev.Stdout)
 	st.OK = true
 	return st
 }

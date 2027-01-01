@@ -58,7 +58,7 @@ Initialize a distinct project workspace root containing:
   <dir>/main/               canonical clone (detached HEAD, read-only)
   <dir>/worktrees/          agent worktrees directory
   <dir>/wiki/               optional <repo>.wiki.git clone
-  <dir>/AGENTS.md, scripts/ scaffold files (never overwrites existing files)
+  <dir>/AGENTS.md, docs/    scaffold files (never overwrites existing files)
   <dir>/.gantry/            provenance manifest with per-file SHA-256 checksums
 
 Herdr templates (~/.config/herdr-core/templates/) are NEVER modified by init;
@@ -116,7 +116,7 @@ run 'gantry hc install' explicitly if needed.
 
 	// Confine all workspace filesystem operations: reject symlinks or non-directory/non-regular entries
 	// on intermediate directories, scaffold files, and the manifest path before touching disk.
-	for _, relDir := range []string{"worktrees", "docs", "scripts", ".gantry"} {
+	for _, relDir := range []string{"worktrees", "docs", ".gantry"} {
 		if err := ensureWorkspaceSubpathSafe(targetAbs, relDir, true); err != nil {
 			return a.fail(jsonOut, err.Error())
 		}

@@ -9,7 +9,6 @@ import (
 // possible, and workspace-only overrides from scaffold/.
 //
 //go:embed scaffold/AGENTS.md scaffold/.gitignore docs/COVERAGE.md
-//go:embed scripts/check-baseline.sh scripts/check-main-clean.sh scripts/project-init.sh scripts/wt-clean.sh scripts/wt-new.sh scripts/wt-terminals.py
 //go:embed hc/templates/implementer.md hc/templates/reviewer.md hc/templates/supervisor.md hc/templates/wiki.md
 var Assets embed.FS
 
@@ -38,12 +37,6 @@ var ProjectFiles = []FileSpec{
 	{Path: "AGENTS.md", Source: "scaffold/AGENTS.md", Mode: 0o644},
 	{Path: ".gitignore", Source: "scaffold/.gitignore", Mode: 0o644},
 	{Path: "docs/COVERAGE.md", Mode: 0o644},
-	{Path: "scripts/check-baseline.sh", Mode: 0o755},
-	{Path: "scripts/check-main-clean.sh", Mode: 0o755},
-	{Path: "scripts/project-init.sh", Mode: 0o755},
-	{Path: "scripts/wt-clean.sh", Mode: 0o755},
-	{Path: "scripts/wt-new.sh", Mode: 0o755},
-	{Path: "scripts/wt-terminals.py", Mode: 0o644},
 }
 
 // HerdrTemplates lists the Herdr role templates installed explicitly via `hc install`.

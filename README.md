@@ -29,7 +29,6 @@ clone. Run the supervisor and workspace commands from the root, never inside
 ├── worktrees/
 │   └── feat-123-example/       # added on demand, not by init
 ├── wiki/                       # optional separate <repo>.wiki.git clone
-├── scripts/                    # compatibility and verification scripts
 ├── docs/COVERAGE.md            # coverage contract
 ├── .gitignore
 ├── AGENTS.md
@@ -129,7 +128,7 @@ refuses to overwrite local changes or symlinks without `--force`.
 Bash, Python, or workspace scripts. Worktree operations use Git; terminal
 operations use `hc`, and `--stale` uses `gh` for PR status. Use
 `gantry wt --help` for current usage: the top-level help and embedded manual
-at this revision still describe the old script-backed implementation.
+describe the native commands and their safety checks.
 
 Run from the workspace root or pass `--dir <project-dir>`:
 
@@ -157,13 +156,14 @@ gantry wt clean feat-123-example
 
 ## Compatibility
 
-The bundled [workspace scripts](scripts/) remain available for existing
-workflows (including the bundled supervisor template). `scripts/project-init.sh`,
-`scripts/wt-new.sh`, and `scripts/wt-clean.sh` still require Bash; cleanup
-with label discovery or `--stale` also requires Python 3. New workspaces do
-not include the source repository's Go-specific Makefile; use `gantry status`,
+The bundled [workspace scripts](scripts/) remain in the Gantry source
+repository for existing workspaces, but `gantry init` no longer installs them.
+`gantry check-main-clean` and `gantry check-baseline` replace the verification
+scripts; `gantry doctor` requires only Git, `hc`, and `gh`, not Bash or Python.
+Existing workspace files are not removed or overwritten. New workspaces do not
+include the source repository's Go-specific Makefile; use `gantry status`,
 `gantry wt list`, and `gantry hc install` instead of the old workspace make
-targets. Existing workspace files are not removed or overwritten.
+targets.
 
 New workspaces use `.gantry/manifest.json`. If it is absent, `gantry doctor`
 can read `.agent-template/manifest.json`. Re-running `gantry init` preserves
@@ -183,11 +183,9 @@ not copied into initialized target workspaces):
   `TestIntegration` name prefix, and run via `make test-integration` (and in a
   separate PR CI step). `make vet` checks both untagged and `integration`-tagged
   code.
-- Script compatibility tests also run in the integration step: their real Bash/Python
-  processes use mock `hc`/`gh` executables and retain the race detector's normal
-  shutdown delay. This keeps `make test` fast but makes the PR integration step
-  slower. The native decision tests instead use in-process command fakes; Git
-  and workspace operations still run locally.
+- Native Git/workspace integration tests run locally in the integration step.
+  Script compatibility tests no longer run because scripts are not installed in
+  new workspaces. The scripts remain in this repository for existing workspaces.
 - **Go coverage:** `make coverage` recreates `coverage/`, runs
   `go test -count=1 -race -coverprofile=coverage/coverage.out ./...` and
   `go tool cover -func=coverage/coverage.out`, and fails when total statement
@@ -213,7 +211,7 @@ not copied into initialized target workspaces):
 
 Normal PR CI uses deterministic fakes and local Git; it needs neither credentials
 nor external services. `make test-integration` remains a separate PR step and
-includes the scaffold and script cases. Both `make test` and `make coverage` use
+includes scaffold and native-check cases. Both `make test` and `make coverage` use
 `-race` with the standard Go race settings. To compare revisions locally, use the
 same machine, Go version, caches and load, unset `GORACE`, and record the output
 and wall time of `/usr/bin/time -p make test` and `/usr/bin/time -p make coverage`

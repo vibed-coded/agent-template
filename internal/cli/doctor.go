@@ -37,7 +37,7 @@ func (a *App) runDoctor(args []string) int {
 	if boolFlag(flags, "help") {
 		fmt.Fprint(a.Stdout, `Usage: gantry doctor [--dir <project-dir>] [--config-dir <path>] [--json]
 
-Verify preflight tool availability (git, hc, gh, bash, python3), Herdr role templates,
+Verify preflight tool availability (git, hc, gh), Herdr role templates,
 and—when run inside a project workspace root—main/ cleanliness and manifest drift.
 `)
 		return 0
@@ -83,8 +83,6 @@ and—when run inside a project workspace root—main/ cleanliness and manifest 
 	hasGit := checkTool("git", "fail", "required for init, worktrees, and main/ verification", "Install Git and ensure it is on PATH.")
 	hasHC := checkTool("hc", "fail", "required for Herdr terminals, status, and wt clean", "Install herdr-core (hc) and ensure it is on PATH.")
 	checkTool("gh", "fail", "required for GitHub issues/PRs and wt clean --stale", "Install GitHub CLI (gh) and authenticate with `gh auth login`.")
-	checkTool("bash", "warn", "required by installed legacy workspace scripts, not by native wt commands", "Install bash to run the legacy scripts (Bash 4+ needed for check-baseline.sh).")
-	checkTool("python3", "warn", "required for label discovery in legacy scripts/wt-clean.sh, not in gantry wt clean", "Install Python 3 for the legacy script or use gantry wt clean.")
 
 	// 2. Herdr templates presence.
 	tplDir, _, tplErr := a.resolveHerdrTemplatesDir(flags["config-dir"])
