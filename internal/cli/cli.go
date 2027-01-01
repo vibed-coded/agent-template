@@ -25,6 +25,9 @@ type App struct {
 	Getenv func(string) string
 	Getwd  func() (string, error)
 	Now    func() time.Time
+
+	// runExternal is an optional test seam for commands outside Git.
+	runExternal func(dir, name string, args ...string) (cmdResult, error)
 }
 
 // DefaultApp constructs an App bound to standard OS streams and environment.

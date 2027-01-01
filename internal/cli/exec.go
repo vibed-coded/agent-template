@@ -72,6 +72,9 @@ func (a *App) envList() []string {
 }
 
 func (a *App) runCmd(dir string, name string, args ...string) (cmdResult, error) {
+	if a.runExternal != nil {
+		return a.runExternal(dir, name, args...)
+	}
 	binPath := name
 	if !strings.Contains(name, string(filepath.Separator)) {
 		p, err := a.lookPath(name)
