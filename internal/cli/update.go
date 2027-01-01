@@ -243,6 +243,9 @@ unsupported, or references unsafe paths/symlinks.
 			dest := filepath.Join(projectDir, filepath.FromSlash(item.Path))
 			switch item.Disposition {
 			case "created":
+				if err := ensureWorkspaceSubpathSafeFor(projectDir, item.Path, false, "update"); err != nil {
+					return a.fail(jsonOut, err.Error())
+				}
 				if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 					return a.fail(jsonOut, fmt.Sprintf("create parent directory for %s: %v", dest, err))
 				}
@@ -263,7 +266,9 @@ unsupported, or references unsafe paths/symlinks.
 	versionChanged := len(conflicts) == 0 && prior.ScaffoldVersion != targetVersion
 	shouldWriteManifest := !dryRun && (diskChanged || filesChanged || versionChanged)
 	if shouldWriteManifest {
-		next.ScaffoldVersion = targetVersion
+		if len(conflicts) == 0 {
+			next.ScaffoldVersion = targetVersion
+		}
 		next.InstalledAt = formatTimestamp(a.Now())
 		if err := writeManifest(manifestPath, next); err != nil {
 			return a.fail(jsonOut, err.Error())

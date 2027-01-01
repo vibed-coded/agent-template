@@ -259,6 +259,9 @@ func TestUpdateConflictsBackfillUserOwnedAndHumanOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if updatedManifest.ScaffoldVersion != m.ScaffoldVersion {
+		t.Fatalf("partial upgrade with unresolved conflict bumped scaffold_version: got=%q want=%q", updatedManifest.ScaffoldVersion, m.ScaffoldVersion)
+	}
 	if updatedManifest.Files["AGENTS.md"] != m.Files["AGENTS.md"] {
 		t.Fatalf("prior managed baseline for AGENTS.md was not preserved: got=%+v want=%+v", updatedManifest.Files["AGENTS.md"], m.Files["AGENTS.md"])
 	}
@@ -279,7 +282,7 @@ func TestUpdateConflictsBackfillUserOwnedAndHumanOutput(t *testing.T) {
 		t.Fatalf("rerun with unresolved conflict mutated manifest")
 	}
 
-	// Manual resolution (user adopts embedded AGENTS.md) reconciles baseline hash.
+	// Manual resolution (user adopts embedded AGENTS.md) reconciles baseline hash and advances version.
 	if err := os.WriteFile(filepath.Join(ws, "AGENTS.md"), readEmbeddedFile(t, "AGENTS.md"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -292,10 +295,74 @@ func TestUpdateConflictsBackfillUserOwnedAndHumanOutput(t *testing.T) {
 		t.Fatalf("expected clean baseline reconciliation, got %+v", resolved)
 	}
 	reconciled, _ := loadManifest(manifestPath)
+	if reconciled.ScaffoldVersion != ScaffoldVersion() {
+		t.Fatalf("expected scaffold_version to advance after conflict resolution: got=%q want=%q", reconciled.ScaffoldVersion, ScaffoldVersion())
+	}
 	if reconciled.Files["AGENTS.md"].SHA256 != sha256Hex(readEmbeddedFile(t, "AGENTS.md")) {
 		t.Fatalf("expected reconciled hash for AGENTS.md, got %+v", reconciled.Files["AGENTS.md"])
 	}
 	assertSentinelsUntouched(t, ws)
+}
+
+func TestUpdatePartialUpgradePreservesScaffoldVersion(t *testing.T) {
+	h := newHarness(t)
+	oldAgents := []byte("# old agents\n")
+	localAgents := []byte("# customized agents\n")
+	oldIgnore := []byte("# old ignore\n")
+	oldCov := []byte("# old coverage\n")
+
+	m := &Manifest{
+		SchemaVersion:   manifestSchema,
+		ScaffoldVersion: "0.0.1-old",
+		InstalledAt:     "2026-01-01T00:00:00Z",
+		Files: map[string]ManifestEntry{
+			"AGENTS.md":        {SHA256: sha256Hex(oldAgents), Mode: "0644", Status: "managed"},
+			".gitignore":       {SHA256: sha256Hex(oldIgnore), Mode: "0644", Status: "managed"},
+			"docs/COVERAGE.md": {SHA256: sha256Hex(oldCov), Mode: "0644", Status: "managed"},
+		},
+	}
+	ws := setupUpdateWorkspace(t, m)
+	if err := os.WriteFile(filepath.Join(ws, "AGENTS.md"), localAgents, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, ".gitignore"), oldIgnore, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// docs/COVERAGE.md left missing to verify backfill alongside an updated file and conflict.
+
+	code, out, errOut := h.run(ws, "update", "--json")
+	if code != 0 {
+		t.Fatalf("partial update failed (%d): out=%s err=%s", code, out, errOut)
+	}
+	res := readJSON[updateResult](t, out)
+	if !res.OK || !res.ManifestUpdated || len(res.Conflicts) != 1 || res.Conflicts[0] != "AGENTS.md" {
+		t.Fatalf("unexpected partial update result: %+v", res)
+	}
+	byPath := map[string]string{}
+	for _, f := range res.Files {
+		byPath[f.Path] = f.Disposition
+	}
+	if byPath[".gitignore"] != "updated" || byPath["docs/COVERAGE.md"] != "created" || byPath["AGENTS.md"] != "conflict" {
+		t.Fatalf("unexpected partial update dispositions: %+v", byPath)
+	}
+
+	manifestPath := filepath.Join(ws, filepath.FromSlash(manifestRelPath))
+	after, err := loadManifest(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ScaffoldVersion != m.ScaffoldVersion {
+		t.Fatalf("partial upgrade must not bump scaffold_version while conflicts remain: got=%q want=%q", after.ScaffoldVersion, m.ScaffoldVersion)
+	}
+	if after.Files["AGENTS.md"] != m.Files["AGENTS.md"] {
+		t.Fatalf("AGENTS.md baseline changed across conflict: got=%+v want=%+v", after.Files["AGENTS.md"], m.Files["AGENTS.md"])
+	}
+	if after.Files[".gitignore"].SHA256 != sha256Hex(readEmbeddedFile(t, ".gitignore")) {
+		t.Fatalf(".gitignore hash not updated")
+	}
+	if after.Files["docs/COVERAGE.md"].SHA256 != sha256Hex(readEmbeddedFile(t, "docs/COVERAGE.md")) {
+		t.Fatalf("docs/COVERAGE.md hash not updated")
+	}
 }
 
 func TestUpdateDryRunReportsWouldUpdateAndMissingUserOwnedSkipped(t *testing.T) {
