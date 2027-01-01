@@ -9,25 +9,19 @@ make coverage
 ```
 
 Target projects should wrap their existing coverage tooling in this command and
-document project-specific policy in `AGENTS.md`. Keep local checks deterministic
-and independent of CI or deployed services.
+document project-specific commands, defaults, and policy overrides in their own
+`AGENTS.md` (or repo-only docs). Keep local checks deterministic and independent
+of CI or deployed services.
 
-For this Go repository, `make coverage` recreates `coverage/`, runs:
+`make coverage` prints the tool's coverage report and fails when total
+statement coverage is below `COVERAGE_MIN` (a project-configured default that
+may be overridden explicitly, for example `make coverage COVERAGE_MIN=85`; CI
+should use the repository default). Coverage profiles and other generated
+artifacts stay worktree-local and gitignored.
 
-```sh
-go test -count=1 -race -coverprofile=coverage/coverage.out ./...
-go tool cover -func=coverage/coverage.out
-```
-
-It prints the function report and fails when the report's total statement
-coverage is below `COVERAGE_MIN`, which defaults to 80. The profile and other
-coverage artifacts are worktree-local and gitignored. A different threshold can
-be selected explicitly, for example `make coverage COVERAGE_MIN=85`; CI uses the
-repository default.
-
-This is overall statement coverage, not per-change or diff-line coverage. A
-passing threshold does not prove that every changed behavior is tested; add
-focused tests for important uncovered behavior.
+This contract measures overall statement coverage, not per-change or diff-line
+coverage. A passing threshold does not prove that every changed behavior is
+tested; add focused tests for important uncovered behavior.
 
 ## Implementer and reviewer loop
 

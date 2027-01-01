@@ -383,16 +383,16 @@ func TestEmbeddedAssetsMatchCanonicalRootFiles(t *testing.T) {
 	}
 	all := append(append([]scaffold.FileSpec{}, scaffold.ProjectFiles...), scaffold.HerdrTemplates...)
 	for _, spec := range all {
-		embedded, err := fs.ReadFile(scaffold.Assets, spec.Path)
+		embedded, err := fs.ReadFile(scaffold.Assets, spec.SourcePath())
 		if err != nil {
-			t.Fatalf("read embedded %s: %v", spec.Path, err)
+			t.Fatalf("read embedded %s: %v", spec.SourcePath(), err)
 		}
-		disk, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(spec.Path)))
+		disk, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(spec.SourcePath())))
 		if err != nil {
-			t.Fatalf("read disk %s: %v", spec.Path, err)
+			t.Fatalf("read disk %s: %v", spec.SourcePath(), err)
 		}
 		if !bytes.Equal(embedded, disk) {
-			t.Errorf("embedded asset %s does not match canonical file on disk", spec.Path)
+			t.Errorf("embedded asset %s (%s) does not match canonical file on disk", spec.Path, spec.SourcePath())
 		}
 	}
 }

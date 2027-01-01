@@ -27,6 +27,8 @@ jobs:
         run: make vet
       - name: Test with race detector and enforce coverage
         run: make coverage
+      - name: Run integration-tagged scaffold tests
+        run: make test-integration
       - name: Build static binary
         run: make build
       - name: Check baseline and its tests

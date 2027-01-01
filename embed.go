@@ -5,10 +5,10 @@ import (
 	"io/fs"
 )
 
-// Assets embeds the canonical scaffold files directly from the repository root
-// so there is a single source of truth with zero duplicated copies.
+// Assets embeds the canonical scaffold files from the repository root where
+// possible, and workspace-only overrides from scaffold/.
 //
-//go:embed AGENTS.md .gitignore docs/COVERAGE.md
+//go:embed scaffold/AGENTS.md scaffold/.gitignore docs/COVERAGE.md
 //go:embed scripts/check-baseline.sh scripts/check-main-clean.sh scripts/project-init.sh scripts/wt-clean.sh scripts/wt-new.sh scripts/wt-terminals.py
 //go:embed hc/templates/implementer.md hc/templates/reviewer.md hc/templates/supervisor.md hc/templates/wiki.md
 var Assets embed.FS
@@ -20,14 +20,23 @@ var SkillDoc string
 
 // FileSpec describes an embedded asset and its target file mode.
 type FileSpec struct {
-	Path string
-	Mode fs.FileMode
+	Path   string
+	Source string // Optional embedded source path when different from Path.
+	Mode   fs.FileMode
+}
+
+// SourcePath returns the embedded asset path for this file.
+func (f FileSpec) SourcePath() string {
+	if f.Source != "" {
+		return f.Source
+	}
+	return f.Path
 }
 
 // ProjectFiles lists the scaffold files installed into an initialized project workspace root.
 var ProjectFiles = []FileSpec{
-	{Path: "AGENTS.md", Mode: 0o644},
-	{Path: ".gitignore", Mode: 0o644},
+	{Path: "AGENTS.md", Source: "scaffold/AGENTS.md", Mode: 0o644},
+	{Path: ".gitignore", Source: "scaffold/.gitignore", Mode: 0o644},
 	{Path: "docs/COVERAGE.md", Mode: 0o644},
 	{Path: "scripts/check-baseline.sh", Mode: 0o755},
 	{Path: "scripts/check-main-clean.sh", Mode: 0o755},

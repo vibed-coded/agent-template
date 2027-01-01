@@ -173,11 +173,33 @@ manifest, and leaves the legacy directory untouched.
 ## Contributing
 
 Follow [AGENTS.md](AGENTS.md) and the [coverage contract](docs/COVERAGE.md).
-In a source checkout, `make build`, `make test`, `make vet`, `make fmt-check`,
-`make coverage`, and `make check-baseline` run local checks. Coverage runs all
-Go tests with the race detector, prints the standard function report, and
-enforces the `COVERAGE_MIN` overall statement-coverage threshold. The `bin/`
-and `coverage/` directories are worktree-local build artifacts.
-For prompt changes, aim for no more than 160 words in `AGENTS.md` and 110
-words per role template (including frontmatter); explain exceptions in the PR
-rather than dropping safeguards to meet the budget.
+These conventions apply specifically to the gantry source repository (they are
+not copied into initialized target workspaces):
+
+- **Checks:** `make build`, `make test`, `make test-integration`, `make vet`,
+  `make fmt-check`, `make coverage`, and `make check-baseline` run local
+  checks. `make test` and `make coverage` run untagged fast checks;
+  workspace-creating scaffold tests carry `//go:build integration`, use the
+  `TestIntegration` name prefix, and run via `make test-integration` (and in a
+  separate PR CI step). `make vet` checks both untagged and `integration`-tagged
+  code.
+- **Go coverage:** `make coverage` recreates `coverage/`, runs
+  `go test -count=1 -race -coverprofile=coverage/coverage.out ./...` and
+  `go tool cover -func=coverage/coverage.out`, and fails when total statement
+  coverage is below `COVERAGE_MIN` (default `80`; override explicitly with e.g.
+  `make coverage COVERAGE_MIN=85`; CI uses the repository default).
+- **Build artifacts:** `bin/` and `coverage/` are worktree-local build and
+  coverage directories ignored in this repository's root `.gitignore`. The
+  workspace scaffold uses [`scaffold/AGENTS.md`](scaffold/AGENTS.md) and
+  [`scaffold/.gitignore`](scaffold/.gitignore), which contain only generic
+  workspace-pattern defaults.
+- **Baseline manifest:** [docs/BASELINE.md](docs/BASELINE.md) lists files
+  protected from deletion or renaming. Changes require an explicit issue
+  requirement and PR explanation; verify with `make check-baseline`.
+- **Script hygiene:** Do not embed Python in shell scripts or multiline shell
+  in Python files; invoke standalone scripts directly in their own language.
+- **Regex comments:** For new code, add a concise comment on every regular
+  expression describing its goal.
+- **Prompt budgets:** Aim for no more than 160 words in `AGENTS.md` and 110
+  words per role template (including frontmatter); explain exceptions in the
+  PR rather than dropping safeguards to meet the budget.
